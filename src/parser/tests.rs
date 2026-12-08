@@ -72,10 +72,12 @@ fn parses_every_content_card() {
             "Recorded Session",
             "Course Outline",
             "Sheet One & Notes",
+            "Broken Card",
             "Lab Manual Part A",
         ]
     );
-    assert_eq!(page.skipped_cards, 1, "the card without a (Type) label");
+    // A card without a "(Type)" label is still an item, of type Other.
+    assert_eq!(page.skipped_cards, 0);
 }
 
 #[test]
@@ -90,6 +92,7 @@ fn content_types() {
             ContentType::VoD,
             ContentType::Other,
             ContentType::Exercise,
+            ContentType::Other,
             ContentType::LabManual,
         ]
     );
@@ -129,6 +132,7 @@ fn download_links_including_hidden_vod_anchor() {
             Some("/Uploads/00/1000/2000/video_three.mp4"),
             Some("/Uploads/00/1000/2000/outline.pdf"),
             Some("/Uploads/00/1000/2000/sheet_five.pdf"),
+            Some("/Uploads/00/1000/2000/broken.pdf"),
             // anchor with other classes, found through a#download
             Some("/Uploads/00/1000/2000/lab_a.pdf"),
         ]
@@ -158,7 +162,8 @@ fn container_without_cards_is_an_empty_course() {
 fn card_without_title_div_is_skipped() {
     let doc = Html::parse_document(
         r#"<div class="card mb-5 weeksdata">
-             <div class="card mb-4"><div class="card-body"><p>???</p></div></div>
+             <div class="card mb-4"><div class="card-body"><p>???</p>
+               <a id="download" href="/lost.pdf">Download</a></div></div>
              <div class="card mb-4"><div class="card-body">
                <div id="content1">Untitled Thing (Project)</div><div> </div>
                <div><a id="download" href=" /x.pdf ">Download</a></div>
@@ -241,4 +246,88 @@ fn trailing_number_is_removed_only_when_it_is_the_course_id() {
     assert_eq!(courses[0].title, "Seminar (2)");
     assert_eq!(courses[1].title, "Topics (2024)");
     assert_eq!(courses[2].title, "Plain Course");
+}
+
+fn title_of(inner: &str) -> (String, ContentType) {
+    let html = one_card(inner, r#"<a id="download" href="/a.pdf">D</a>"#);
+    let page = parse_content(&Html::parse_document(&html)).unwrap();
+    assert_eq!(page.items.len(), 1, "{inner}: {page:?}");
+    (page.items[0].title.clone(), page.items[0].content_type.clone())
+}
+
+#[test]
+fn titles_and_types_from_the_bold_part() {
+    // No type: still an item.
+    assert_eq!(title_of("<strong>3 - Lecture 3</strong>"), ("Lecture 3".into(), ContentType::Other));
+    // A badge or nested bracket after the type is ignored.
+    assert_eq!(
+        title_of("<strong>3 - Notes</strong> (Lecture Slides) <span>new</span>"),
+        ("Notes".into(), ContentType::LectureSlides)
+    );
+    assert_eq!(title_of("<strong>3 - Notes</strong> (Other (old))"), ("Notes".into(), ContentType::Other));
+    // A bracket inside the bold title belongs to the title.
+    assert_eq!(
+        title_of("<strong>3 - Lecture 3 (Part 1)</strong>"),
+        ("Lecture 3 (Part 1)".into(), ContentType::Other)
+    );
+    assert_eq!(
+        title_of("<strong>Lecture 3 (Part 1)</strong> (Lecture Slides)"),
+        ("Lecture 3 (Part 1)".into(), ContentType::LectureSlides)
+    );
+    // Invisible characters don't stop the number or the type from being read.
+    assert_eq!(
+        title_of("\u{200b}<strong>3 - Lecture 3</strong> (Lecture Slides\u{200b})"),
+        ("Lecture 3".into(), ContentType::LectureSlides)
+    );
+    // Without <strong>, only a known type is split off.
+    assert_eq!(title_of("Lecture 3 (Part 1)"), ("Lecture 3 (Part 1)".into(), ContentType::Other));
+    assert_eq!(title_of("2 - Lecture 3 (Lecture Slides)"), ("Lecture 3".into(), ContentType::LectureSlides));
+}
+
+#[test]
+fn a_card_number_alone_is_not_a_title() {
+    let html = one_card("<strong>3 - </strong>(Lecture Slides)", r#"<a id="download" href="/a.pdf">D</a>"#);
+    let page = parse_content(&Html::parse_document(&html)).unwrap();
+    assert!(page.items.is_empty());
+    assert_eq!(page.skipped_cards, 1);
+}
+
+#[test]
+fn other_content_ids_and_nested_boxes_are_not_items() {
+    let doc = Html::parse_document(
+        r#"<div class="card mb-5 weeksdata">
+             <div id="contentModal">popup</div>
+             <div class="card mb-4"><div class="card-body">
+               <div id="content1"><strong>Lecture 1</strong> (Lecture Slides)</div><div></div>
+               <div><a id="download" href="/a.pdf">D</a></div>
+               <div class="card mb-4"><div class="card-body"><p>tip</p></div></div>
+             </div></div>
+           </div>"#,
+    );
+    let page = parse_content(&doc).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.skipped_cards, 0, "no false warning");
+}
+
+#[test]
+fn course_columns_are_found_by_their_headers() {
+    // A column was added in front of the IDs.
+    let html = r#"<table id="ContentPlaceHolderright_ContentPlaceHoldercontent_GridViewcourses">
+        <tr><th></th><th>Name</th><th>Active</th><th>Season</th><th>Credits</th><th>ID</th><th>SeasonId</th></tr>
+        <tr><td></td><td>(|SEM101|) Seminar (101)</td><td>Active</td><td>Winter 2026</td><td>6</td><td>101</td><td>70</td></tr>
+        </table>"#;
+    let courses = parse_courses(&Html::parse_document(html)).unwrap();
+    assert_eq!((courses[0].course_id, courses[0].season_id), (101, 70));
+    assert_eq!(courses[0].title, "Seminar");
+    assert_eq!(courses[0].season, "Winter 2026");
+}
+
+#[test]
+fn unreadable_course_rows_are_an_error_not_an_empty_list() {
+    let html = r#"<table id="ContentPlaceHolderright_ContentPlaceHoldercontent_GridViewcourses">
+        <tr><td>(|A|) One</td><td>Active</td></tr>
+        <tr><td>(|B|) Two</td><td>Active</td></tr>
+        </table>"#;
+    let err = parse_courses(&Html::parse_document(html)).unwrap_err();
+    assert!(matches!(err, Error::CourseRowsUnreadable(2)), "{err}");
 }

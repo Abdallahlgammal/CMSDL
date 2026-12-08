@@ -16,6 +16,20 @@ pub enum Error {
     #[error("file error: {0}")]
     File(#[from] std::io::Error),
 
+    #[error("{what} {}: {source}", path.display())]
+    At {
+        what: &'static str,
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error(
+        "{} is a file, not a folder; choose a folder to save downloads to (--path or save_path in config.toml)",
+        .0.display()
+    )]
+    NotAFolder(PathBuf),
+
     #[error(
         "another cms_dl run is already downloading into {0}; wait for it to finish"
     )]

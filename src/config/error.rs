@@ -7,25 +7,18 @@ pub enum Error {
     #[error("failed to read user input: {0}")]
     Input(#[from] dialoguer::Error),
 
+    // `detail` never quotes the file's text: the broken line may be the password.
     #[error(
-        "config file {} is invalid: {source}. Fix it or delete it to set up again",
+        "config file {} is invalid ({detail}). Fix it or delete it to set up again",
         path.display()
     )]
-    Parse {
-        path: PathBuf,
-        #[source]
-        source: toml::de::Error,
-    },
+    Parse { path: PathBuf, detail: String },
 
     #[error(
-        "config file {} could not be updated because it is invalid: {source}. Fix it or delete it to set up again",
+        "config file {} could not be updated because it is invalid ({detail}). Fix it or delete it to set up again",
         path.display()
     )]
-    Edit {
-        path: PathBuf,
-        #[source]
-        source: toml_edit::TomlError,
-    },
+    Edit { path: PathBuf, detail: String },
 
     #[error("failed to read config file {}: {source}", path.display())]
     Read {
@@ -44,7 +37,7 @@ pub enum Error {
     #[error("failed to determine the current directory: {0}")]
     CurrentDir(#[source] std::io::Error),
 
-    #[error("invalid path")]
+    #[error("enter a folder to save downloads to")]
     InvalidPath,
 
     #[error(

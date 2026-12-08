@@ -29,18 +29,38 @@ pub const CONFIG_FILE: &str = "config.toml";
 /// Minimum password length, in characters.
 const MIN_PASSWORD_LEN: usize = 8;
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Clone)]
 pub struct Credentials {
     pub username: String,
     pub password: String,
 }
 
-impl Credentials {
-    pub fn new(username: &str, password: &str) -> Self {
-        Self {
-            username: username.to_string(),
-            password: password.to_string(),
-        }
+/// Never prints the password, even in debug output.
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("username", &self.username)
+            .field("password", &"<hidden>")
+            .finish()
+    }
+}
+
+/// Describes a TOML error by line, column and message only. The library's own
+/// message quotes the offending line, which may contain the password.
+fn toml_problem(text: &str, message: &str, span: Option<std::ops::Range<usize>>) -> String {
+    let message = message.trim().trim_end_matches('.');
+    let Some(span) = span else {
+        return message.to_string();
+    };
+    let start = span.start.min(text.len());
+    let before = &text[..text.floor_char_boundary(start)];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+    let line_text = text.lines().nth(line - 1).unwrap_or("");
+    if line_text.trim_start().to_ascii_lowercase().starts_with("password") {
+        format!("line {line}, the password line: {message}; put the password in double quotes")
+    } else {
+        format!("line {line}, column {column}: {message}")
     }
 }
 
@@ -152,18 +172,19 @@ impl ConfigFile {
             path: path.to_path_buf(),
             source,
         })?;
-        let parse_err = |source| Error::Parse {
+        let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
+        let parse_err = |e: toml::de::Error| Error::Parse {
             path: path.to_path_buf(),
-            source,
+            detail: toml_problem(content, e.message(), e.span()),
         };
-        let table: toml::Table = toml::from_str(&content).map_err(parse_err)?;
+        let table: toml::Table = toml::from_str(content).map_err(parse_err)?;
         for key in unknown_keys(&table) {
             eprintln!(
                 "warning: unknown setting '{key}' in {} is ignored",
                 path.display()
             );
         }
-        toml::from_str(&content).map_err(parse_err)
+        toml::from_str(content).map_err(parse_err)
     }
 }
 
@@ -188,10 +209,14 @@ fn set_value(doc: &mut toml_edit::DocumentMut, section: &str, key: &str, value: 
 
 /// Apply `pending` to `existing` (the current file content, if any) and return the new text.
 fn render(path: &Path, existing: Option<&str>, pending: &Pending) -> Result<String, Error> {
+    // Keep the file's byte-order mark and line endings as they were.
+    let bom = existing.is_some_and(|t| t.starts_with('\u{feff}'));
+    let crlf = existing.is_some_and(|t| t.contains("\r\n"));
+    let existing = existing.map(|t| t.strip_prefix('\u{feff}').unwrap_or(t));
     let mut doc: toml_edit::DocumentMut = match existing {
-        Some(text) => text.parse().map_err(|source| Error::Edit {
+        Some(text) => text.parse().map_err(|e: toml_edit::TomlError| Error::Edit {
             path: path.to_path_buf(),
-            source,
+            detail: toml_problem(text, e.message(), e.span()),
         })?,
         None => toml_edit::DocumentMut::new(),
     };
@@ -211,7 +236,14 @@ fn render(path: &Path, existing: Option<&str>, pending: &Pending) -> Result<Stri
         let save_path = save_path.to_str().ok_or(Error::InvalidPath)?;
         set_value(&mut doc, "download_options", "save_path", save_path);
     }
-    Ok(doc.to_string())
+    let mut out = doc.to_string();
+    if crlf {
+        out = out.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    if bom {
+        out.insert(0, '\u{feff}');
+    }
+    Ok(out)
 }
 
 /// Write `content` to `path` atomically (temp file in the same folder, then rename).
@@ -265,7 +297,8 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), Error> {
 // ---------------------------------------------------------------------------
 
 trait Prompter {
-    /// Whether prompting is possible at all (stdin is a terminal).
+    /// Whether prompting is possible at all (stdin and stderr, where the prompts are
+    /// drawn, are terminals).
     fn interactive(&self) -> bool;
     fn username(&self) -> Result<String, Error>;
     fn password(&self) -> Result<String, Error>;
@@ -276,7 +309,7 @@ struct TerminalPrompter;
 
 impl Prompter for TerminalPrompter {
     fn interactive(&self) -> bool {
-        std::io::stdin().is_terminal()
+        std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
     }
 
     fn username(&self) -> Result<String, Error> {
@@ -389,20 +422,26 @@ fn prompt_password(prompter: &dyn Prompter) -> Result<String, Error> {
 }
 
 fn resolve_with(prompter: &dyn Prompter, overrides: CliOverrides) -> Result<Config, Error> {
-    let path = overrides
-        .config_path
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(CONFIG_FILE));
+    let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
+    // Absolute, so messages say exactly which file is meant (a scheduled task may
+    // run in a folder you didn't expect).
+    let path = cwd.join(
+        overrides
+            .config_path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(CONFIG_FILE)),
+    );
 
     let exists = path.exists();
     let file = if exists {
         ConfigFile::read(&path)?
     } else {
-        println!("Config file not found. Creating new configuration...");
+        if prompter.interactive() {
+            eprintln!("No config file at {} yet; please enter your settings.", path.display());
+        }
         ConfigFile::default()
     };
 
-    let cwd = std::env::current_dir().map_err(Error::CurrentDir)?;
     let config_dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => cwd.join(p),
         _ => cwd.clone(),
@@ -419,14 +458,14 @@ fn resolve_with(prompter: &dyn Prompter, overrides: CliOverrides) -> Result<Conf
     };
 
     // --- username -------------------------------------------------------
-    let file_username = non_empty(file.credentials.username.as_deref());
-    let flag_username = non_empty(overrides.username.as_deref());
+    let file_username = non_empty(file.credentials.username.as_deref()).map(str::trim);
+    let flag_username = non_empty(overrides.username.as_deref()).map(str::trim);
     let username = match (flag_username, file_username) {
         (Some(flag), _) => flag.to_string(),
         (None, Some(stored)) => stored.to_string(),
         (None, None) => {
             ensure_interactive(prompter, || missing("username", "-u"))?;
-            prompter.username()?
+            prompter.username()?.trim().to_string()
         }
     };
     let username_changed = file_username.is_some_and(|stored| stored != username);
@@ -447,7 +486,7 @@ fn resolve_with(prompter: &dyn Prompter, overrides: CliOverrides) -> Result<Conf
             username: username.clone(),
             path: path.clone(),
         })?;
-        println!("Enter the password for '{username}'.");
+        eprintln!("Enter the password for '{username}'.");
         prompt_password(prompter)?
     } else {
         match file_password {

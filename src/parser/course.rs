@@ -42,16 +42,45 @@ pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
         return Err(Error::CourseListNotFound);
     }
 
+    // Columns are found by their header names, so an added or removed column
+    // doesn't shift them; without headers the usual order is assumed.
+    let header_selector = Selector::parse("th")?;
+    let mut columns = Columns::default();
+    if let Some(header) = document
+        .select(&row_selector)
+        .find(|r| r.select(&header_selector).next().is_some())
+    {
+        let names: Vec<String> = header
+            .select(&header_selector)
+            .map(|h| collapse_ws(&h.text().collect::<String>()).to_ascii_lowercase())
+            .collect();
+        let find = |want: &[&str]| names.iter().position(|n| want.contains(&n.as_str()));
+        if let (Some(course_id), Some(season_id)) = (find(&["id", "course id"]), find(&["seasonid", "season id"])) {
+            columns = Columns {
+                title: find(&["name", "course", "course name"]).unwrap_or(1),
+                active: find(&["active", "status"]),
+                season: find(&["season", "semester"]),
+                course_id,
+                season_id,
+            };
+        }
+    }
+
     let mut courses_list = Vec::new();
+    let mut data_rows = 0;
     for row in document.select(&row_selector) {
-        let mut cells = row.select(&cell_selector).skip(1);
+        let cells: Vec<_> = row.select(&cell_selector).collect();
+        if cells.is_empty() {
+            continue; // the header row
+        }
+        data_rows += 1;
 
-        let title = cells.next();
-        let active = cells.next();
-        let season = cells.next();
+        let title = cells.get(columns.title).copied();
+        let active = columns.active.and_then(|i| cells.get(i).copied());
+        let season = columns.season.and_then(|i| cells.get(i).copied());
 
-        let course_id = cells.next();
-        let season_id = cells.next();
+        let course_id = cells.get(columns.course_id).copied();
+        let season_id = cells.get(columns.season_id).copied();
 
         let (Some(course_id), Some(season_id)) = (course_id, season_id) else {
             continue;
@@ -98,5 +127,26 @@ pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
         courses_list.push(course_builder.build());
     }
 
+    // Rows that are all unreadable mean the layout changed, not that you have no
+    // courses. (A pager row alone is not worth an error.)
+    if courses_list.is_empty() && data_rows > 1 {
+        return Err(Error::CourseRowsUnreadable(data_rows));
+    }
     Ok(courses_list)
+}
+
+/// Positions of the course table's columns.
+struct Columns {
+    title: usize,
+    active: Option<usize>,
+    season: Option<usize>,
+    course_id: usize,
+    season_id: usize,
+}
+
+impl Default for Columns {
+    /// The order the CMS uses: button, name, active, season, id, season id.
+    fn default() -> Self {
+        Self { title: 1, active: Some(2), season: Some(3), course_id: 4, season_id: 5 }
+    }
 }

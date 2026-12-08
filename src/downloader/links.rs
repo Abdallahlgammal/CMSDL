@@ -6,9 +6,14 @@
 //! link means a new version, which is saved next to the old file as
 //! `<Title> (updated <date>).<ext>`. The link is also how a file is found again
 //! after its folder or name changed, so it can be moved instead of downloaded again.
+//!
+//! Each line is `path<TAB>link<TAB>course`, where `course` (`c<course id>s<season
+//! id>`) says which course the file belongs to, so a file is only ever moved within
+//! its own course, even when the course or semester is renamed on the CMS. Lines
+//! written by older versions have no course.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -18,20 +23,25 @@ use std::{
 use regex::Regex;
 
 pub(crate) const STATE_FILE: &str = ".cmsdl-links.tsv";
-/// Unsaved changes after which the list is written out during a run. Saving after
-/// every file means an interrupted run (Ctrl+C, crash, power cut) forgets nothing.
-const SAVE_EVERY: usize = 1;
+/// Unsaved changes after which the list is written out during a run. A file saved
+/// by an interrupted run that wasn't recorded yet is recognised by name next time,
+/// so this only bounds how much has to be recognised that way.
+const SAVE_EVERY: usize = 20;
 
 struct Entry {
     /// Path relative to the save folder, with `/` separators, in its original case.
     rel: String,
     link: String,
+    /// The course the file belongs to; `None` for lines from older versions.
+    course: Option<String>,
 }
 
 pub(crate) struct Links {
     save_path: PathBuf,
     /// lowercased relative path -> entry. Windows and macOS ignore case in paths.
     map: HashMap<String, Entry>,
+    /// link -> lowercased relative paths holding it.
+    by_link: HashMap<String, BTreeSet<String>>,
     unsaved: usize,
     /// Problems found while loading, for the caller to show.
     pub(crate) warnings: Vec<String>,
@@ -54,6 +64,7 @@ impl Links {
         let mut links = Self {
             save_path: save_path.to_path_buf(),
             map: HashMap::new(),
+            by_link: HashMap::new(),
             unsaved: 0,
             warnings: Vec::new(),
         };
@@ -74,21 +85,18 @@ impl Links {
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut bad = 0;
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
-            match line.split_once('\t') {
+            let mut parts = line.split('\t');
+            let (rel, link, course) = (parts.next(), parts.next(), parts.next());
+            match (rel, link) {
                 // Paths must stay inside the save folder.
-                Some((rel, link))
+                (Some(rel), Some(link))
                     if !rel.trim().is_empty()
                         && !link.trim().is_empty()
                         && is_safe_relative(rel.trim()) =>
                 {
                     let rel = rel.trim().replace('\\', "/");
-                    links.map.insert(
-                        rel.to_lowercase(),
-                        Entry {
-                            rel,
-                            link: normalize_link(link),
-                        },
-                    );
+                    let course = course.map(str::trim).filter(|c| !c.is_empty()).map(String::from);
+                    links.insert(rel, normalize_link(link), course);
                 }
                 _ => bad += 1,
             }
@@ -107,6 +115,24 @@ impl Links {
         Ok(links)
     }
 
+    fn insert(&mut self, rel: String, link: String, course: Option<String>) {
+        let key = rel.to_lowercase();
+        self.unindex(&key);
+        self.by_link.entry(link.clone()).or_default().insert(key.clone());
+        self.map.insert(key, Entry { rel, link, course });
+    }
+
+    fn unindex(&mut self, key: &str) {
+        if let Some(old) = self.map.get(key)
+            && let Some(set) = self.by_link.get_mut(&old.link)
+        {
+            set.remove(key);
+            if set.is_empty() {
+                self.by_link.remove(&old.link);
+            }
+        }
+    }
+
     fn rel(&self, path: &Path) -> String {
         path.strip_prefix(&self.save_path)
             .unwrap_or(path)
@@ -120,42 +146,77 @@ impl Links {
             .map(|e| e.link.as_str())
     }
 
+    /// The course a recorded file belongs to, if known.
+    pub(crate) fn course(&self, path: &Path) -> Option<&str> {
+        self.map
+            .get(&self.rel(path).to_lowercase())
+            .and_then(|e| e.course.as_deref())
+    }
+
+    /// Records that `path` came from `link`, keeping the course already known for it.
+    #[cfg(test)]
     pub(crate) fn set(&mut self, path: &Path, link: &str) {
+        let course = self.course(path).map(String::from);
+        self.set_in(path, link, course.as_deref());
+    }
+
+    /// Records that `path` came from `link` and belongs to `course`.
+    pub(crate) fn set_in(&mut self, path: &Path, link: &str, course: Option<&str>) {
         let rel = self.rel(path);
         let link = normalize_link(link);
         let key = rel.to_lowercase();
-        if self.map.get(&key).is_some_and(|e| e.rel == rel && e.link == link) {
+        let course = course.map(String::from);
+        if self
+            .map
+            .get(&key)
+            .is_some_and(|e| e.rel == rel && e.link == link && e.course == course)
+        {
             return;
         }
-        self.map.insert(key, Entry { rel, link });
+        self.insert(rel, link, course);
         self.unsaved += 1;
     }
 
     pub(crate) fn remove(&mut self, path: &Path) {
-        if self.map.remove(&self.rel(path).to_lowercase()).is_some() {
+        let key = self.rel(path).to_lowercase();
+        self.unindex(&key);
+        if self.map.remove(&key).is_some() {
             self.unsaved += 1;
         }
     }
 
-    /// Every recorded file that came from `link`, as full paths.
-    pub(crate) fn paths_for(&self, link: &str) -> Vec<PathBuf> {
+    /// Every recorded file that came from `link`, as full paths, with its course.
+    pub(crate) fn holders(&self, link: &str) -> Vec<(PathBuf, Option<String>)> {
         let link = normalize_link(link);
-        let mut paths: Vec<PathBuf> = self
-            .map
-            .values()
-            .filter(|e| e.link == link)
-            .map(|e| self.save_path.join(&e.rel))
-            .collect();
-        paths.sort();
-        paths
+        let Some(keys) = self.by_link.get(&link) else {
+            return Vec::new();
+        };
+        keys.iter()
+            .filter_map(|k| self.map.get(k))
+            .map(|e| (self.save_path.join(&e.rel), e.course.clone()))
+            .collect()
+    }
+
+    /// Every recorded file that came from `link`, as full paths.
+    #[cfg(test)]
+    pub(crate) fn paths_for(&self, link: &str) -> Vec<PathBuf> {
+        self.holders(link).into_iter().map(|(p, _)| p).collect()
     }
 
     /// Forgets files that no longer exist and are not kept for another reason.
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Path) -> bool) {
         let save_path = self.save_path.clone();
-        let before = self.map.len();
-        self.map.retain(|_, e| keep(&save_path.join(&e.rel)));
-        self.unsaved += before - self.map.len();
+        let gone: Vec<String> = self
+            .map
+            .iter()
+            .filter(|(_, e)| !keep(&save_path.join(&e.rel)))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in gone {
+            self.unindex(&key);
+            self.map.remove(&key);
+            self.unsaved += 1;
+        }
     }
 
     /// Writes the list once enough has changed, so an interrupted run loses little.
@@ -174,7 +235,10 @@ impl Links {
         let mut lines: Vec<String> = self
             .map
             .values()
-            .map(|e| format!("{}\t{}\n", e.rel, e.link))
+            .map(|e| match &e.course {
+                Some(course) => format!("{}\t{}\t{course}\n", e.rel, e.link),
+                None => format!("{}\t{}\n", e.rel, e.link),
+            })
             .collect();
         lines.sort();
         write_atomic(&self.save_path.join(STATE_FILE), lines.concat().as_bytes())?;
@@ -184,7 +248,7 @@ impl Links {
 }
 
 /// A relative path that can't point outside the folder it is joined to.
-fn is_safe_relative(rel: &str) -> bool {
+pub(crate) fn is_safe_relative(rel: &str) -> bool {
     let path = Path::new(rel);
     !path.is_absolute()
         && !rel.starts_with('/')
@@ -204,12 +268,17 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(".tmp");
     let tmp = path.with_file_name(tmp_name);
-    {
+    let result = (|| {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, path)
+    result
 }
 
 static UPLOAD_DATE: LazyLock<Regex> =
@@ -271,6 +340,16 @@ mod tests {
 
         let raw = fs::read_to_string(root.join(STATE_FILE)).unwrap();
         assert_eq!(raw, "Winter 2026/C/Lectures/L1.pdf\t/a/2.pdf\n");
+
+        // The course is stored and survives a reload; `set` keeps it.
+        let mut l = Links::load(&root).unwrap();
+        l.set_in(&file, "/a/2.pdf", Some("c1s70"));
+        l.set(&file, "/a/3.pdf");
+        l.save().unwrap();
+        let l = Links::load(&root).unwrap();
+        assert_eq!(l.course(&file), Some("c1s70"));
+        assert_eq!(l.holders("/a/3.pdf"), vec![(file.clone(), Some("c1s70".to_string()))]);
+        assert!(l.holders("/a/2.pdf").is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -286,6 +365,9 @@ mod tests {
         assert_eq!(l.get(&root.join("C/L1.pdf")), Some("/a/1.pdf"));
         assert_eq!(l.get(&root.join("C/L2.pdf")), Some("/a/2.pdf"));
         assert_eq!(l.warnings.len(), 1);
+        assert!(l.warnings[0].contains("2 unreadable"), "{:?}", l.warnings);
+        // The unsafe line is not loaded.
+        assert!(l.paths_for("/a/3.pdf").is_empty());
         assert!(root.join(format!("{STATE_FILE}.bak")).exists());
         // The cleaned list is written back on the next save.
         l.save().unwrap();

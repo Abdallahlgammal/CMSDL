@@ -20,6 +20,13 @@ pub(crate) struct DownloadHandler {
 
     /// The queue item being downloaded, handed back for a retry or the summary.
     pub(crate) item: Option<DownloadableItem>,
+
+    /// Your login was attached to this request (it goes to the CMS).
+    pub(crate) sent_login: bool,
+    /// Headers of the final response (earlier ones, from redirects and the login
+    /// handshake, are dropped).
+    pub(crate) content_disposition: Option<String>,
+    pub(crate) retry_after: Option<u64>,
 }
 
 pub(crate) struct DownloadableItem {

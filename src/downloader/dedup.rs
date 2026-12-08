@@ -3,9 +3,10 @@
 //! After each download the file is compared with the other files of the same course
 //! that have the same size; if one is byte-for-byte identical, only one copy is kept.
 //! A file that was already there (downloaded earlier, or put there by you) always
-//! wins, so only the fresh download is ever removed. Skipped paths are recorded, with the file that was kept, in a list
-//! in the save folder so later runs don't download them again. If the kept file is
-//! deleted, the skipped one is downloaded again on the next run.
+//! wins, so only the fresh download is ever removed. Skipped paths are recorded, with
+//! the file that was kept and its size and modification time, in a list in the save
+//! folder so later runs don't download them again. If the kept file is deleted or
+//! changed (you annotated it, say), the skipped one is downloaded again.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -23,11 +24,40 @@ struct Known {
     order: Option<usize>,
 }
 
+/// What a kept file looked like when a copy of it was skipped.
+#[derive(Clone, PartialEq, Debug)]
+struct Fingerprint {
+    size: u64,
+    /// Modification time, seconds since 1970.
+    modified: u64,
+}
+
+impl Fingerprint {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        let modified = meta
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        Some(Self { size: meta.len(), modified })
+    }
+}
+
+struct Skip {
+    /// Relative path with `/`, in its original case.
+    skipped: String,
+    /// The file that was kept instead; empty for entries from older versions.
+    kept: String,
+    /// `None` for entries from older versions.
+    fingerprint: Option<Fingerprint>,
+}
+
 pub(crate) struct Dedup {
     save_path: PathBuf,
-    /// lowercased skipped path -> (skipped path, kept path), both relative with `/`.
-    /// The kept path is empty for entries written by older versions.
-    skipped: BTreeMap<String, (String, String)>,
+    /// lowercased skipped path -> entry.
+    skipped: BTreeMap<String, Skip>,
     /// course folder -> file size -> files of that size
     by_size: HashMap<PathBuf, HashMap<u64, Vec<Known>>>,
 }
@@ -59,9 +89,20 @@ impl Dedup {
         if let Some(text) = text {
             let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
             for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                let (skip, kept) = line.split_once('\t').unwrap_or((line, ""));
-                let skip = skip.trim().replace('\\', "/");
-                skipped.insert(skip.to_lowercase(), (skip, kept.trim().replace('\\', "/")));
+                let mut parts = line.split('\t').map(str::trim);
+                let skip = parts.next().unwrap_or("").replace('\\', "/");
+                let kept = parts.next().unwrap_or("").replace('\\', "/");
+                let size = parts.next().and_then(|s| s.parse().ok());
+                let modified = parts.next().and_then(|s| s.parse().ok());
+                // Paths must stay inside the save folder.
+                if skip.is_empty()
+                    || !super::links::is_safe_relative(&skip)
+                    || (!kept.is_empty() && !super::links::is_safe_relative(&kept))
+                {
+                    continue;
+                }
+                let fingerprint = size.zip(modified).map(|(size, modified)| Fingerprint { size, modified });
+                skipped.insert(skip.to_lowercase(), Skip { skipped: skip, kept, fingerprint });
             }
         }
 
@@ -79,12 +120,21 @@ impl Dedup {
             .replace('\\', "/")
     }
 
-    /// Was this target skipped as a duplicate of a file that is still there?
+    /// Was this target skipped as a duplicate of a file that is still there,
+    /// unchanged? Entries from older versions, which don't say which file was kept,
+    /// don't count: the file is downloaded once more and checked again.
     pub(crate) fn is_skipped(&self, target: &Path) -> bool {
         match self.skipped.get(&self.rel(target).to_lowercase()) {
             None => false,
-            Some((_, kept)) if kept.is_empty() => true,
-            Some((_, kept)) => self.save_path.join(kept).exists(),
+            Some(s) if s.kept.is_empty() => false,
+            Some(s) => {
+                let now = Fingerprint::of(&self.save_path.join(&s.kept));
+                match (&s.fingerprint, now) {
+                    (_, None) => false,
+                    (None, Some(_)) => true,
+                    (Some(then), Some(now)) => *then == now,
+                }
+            }
         }
     }
 
@@ -92,9 +142,9 @@ impl Dedup {
     pub(crate) fn moved(&mut self, from: &Path, to: &Path) -> io::Result<()> {
         let (from, to) = (self.rel(from).to_lowercase(), self.rel(to));
         let mut changed = false;
-        for (_, kept) in self.skipped.values_mut() {
-            if kept.to_lowercase() == from {
-                *kept = to.clone();
+        for s in self.skipped.values_mut() {
+            if s.kept.to_lowercase() == from {
+                s.kept = to.clone();
                 changed = true;
             }
         }
@@ -139,13 +189,15 @@ impl Dedup {
                     order: Some(order),
                 },
             );
-            fs::remove_file(&loser.path)?;
+            // Recorded first: if the list can't be saved, nothing is deleted (else
+            // the copy would be downloaded and deleted again on every run).
             self.record(&loser.path, new)?;
+            fs::remove_file(&loser.path)?;
             Ok(Outcome::Replaced(loser.path))
         } else {
             let kept = same_size[i].path.clone();
-            fs::remove_file(new)?;
             self.record(new, &kept)?;
+            fs::remove_file(new)?;
             Ok(Outcome::DuplicateOf(kept))
         }
     }
@@ -155,14 +207,19 @@ impl Dedup {
         if skipped.eq_ignore_ascii_case(&kept) {
             return Ok(());
         }
+        let fingerprint = Fingerprint::of(&self.save_path.join(&kept));
         // Files that were skipped in favour of the one now removed follow the new one.
         let removed = skipped.to_lowercase();
-        for (_, k) in self.skipped.values_mut() {
-            if k.to_lowercase() == removed {
-                *k = kept.clone();
+        for s in self.skipped.values_mut() {
+            if s.kept.to_lowercase() == removed {
+                s.kept = kept.clone();
+                s.fingerprint = fingerprint.clone();
             }
         }
-        self.skipped.insert(skipped.to_lowercase(), (skipped, kept));
+        self.skipped.insert(
+            skipped.to_lowercase(),
+            Skip { skipped, kept, fingerprint },
+        );
         self.save()
     }
 
@@ -170,7 +227,10 @@ impl Dedup {
         let body: String = self
             .skipped
             .values()
-            .map(|(skip, kept)| format!("{skip}\t{kept}\n"))
+            .map(|s| match &s.fingerprint {
+                Some(f) => format!("{}\t{}\t{}\t{}\n", s.skipped, s.kept, f.size, f.modified),
+                None => format!("{}\t{}\n", s.skipped, s.kept),
+            })
             .collect();
         super::links::write_atomic(&self.save_path.join(MANIFEST), body.as_bytes())
     }
@@ -209,10 +269,14 @@ fn index_dir(dir: &Path, exclude: &Path) -> HashMap<u64, Vec<Known>> {
     index
 }
 
-/// `.part` downloads, `Videos.txt` and hidden state files are never duplicates.
+/// Unfinished downloads, `Videos.txt` and hidden state files are never duplicates.
 fn is_tool_file(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    name.starts_with('.') || name.ends_with(".part") || name == super::sorting::VIDEOS_FILE
+    name.starts_with('.')
+        || name.ends_with(super::PART_SUFFIX)
+        || name.ends_with(".part")
+        || name == super::sorting::VIDEOS_FILE
+        || name == super::sorting::VIDEOS_FILE_ALT
 }
 
 fn same_contents(a: &Path, b: &Path) -> io::Result<bool> {
@@ -273,6 +337,21 @@ mod tests {
         let again = Dedup::load(&root).unwrap();
         assert!(again.is_skipped(&b));
         assert!(!again.is_skipped(&a));
+
+        // When the kept copy changes (you annotated it), the skipped one is wanted again.
+        let manifest = fs::read_to_string(root.join(MANIFEST)).unwrap();
+        let changed = manifest.replace("\t10\t", "\t11\t");
+        assert_ne!(manifest, changed, "size is recorded: {manifest}");
+        fs::write(root.join(MANIFEST), changed).unwrap();
+        assert!(!Dedup::load(&root).unwrap().is_skipped(&b));
+        fs::write(root.join(MANIFEST), manifest).unwrap();
+        // An entry from an older version (no kept file) is checked again.
+        fs::write(root.join(MANIFEST), "C/Lectures/Using Transitions.pdf\n").unwrap();
+        assert!(!Dedup::load(&root).unwrap().is_skipped(&b));
+        // An unsafe path is ignored.
+        fs::write(root.join(MANIFEST), "../../x.pdf\tC/Books/Transitions - Book Chapter.pdf\n").unwrap();
+        assert!(!Dedup::load(&root).unwrap().is_skipped(&root.join("../../x.pdf")));
+        d.record(&b, &a).unwrap();
 
         // When the kept copy is deleted, the skipped one is wanted again.
         fs::remove_file(&a).unwrap();

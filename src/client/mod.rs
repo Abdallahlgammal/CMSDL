@@ -92,6 +92,9 @@ impl Default for AuthenticatedClient {
     }
 }
 
+/// Largest page read into memory.
+const MAX_PAGE_BYTES: usize = 32 * 1024 * 1024;
+
 impl AuthenticatedClient {
     pub fn new() -> AuthenticatedClient {
         AuthenticatedClient {
@@ -114,6 +117,9 @@ impl AuthenticatedClient {
         self.handle.low_speed_limit(1024)?;
         self.handle.low_speed_time(Duration::from_secs(60))?;
         self.handle.timeout(Duration::from_secs(180))?;
+        // Networks that block certificate-revocation servers would otherwise fail
+        // every request; the certificate itself is still verified.
+        self.handle.ssl_options(curl::easy::SslOpt::new().revoke_best_effort(true))?;
 
         Ok(())
     }
@@ -125,6 +131,10 @@ impl AuthenticatedClient {
         {
             let mut transfer = self.handle.transfer();
             transfer.write_function(|data| {
+                // A CMS page is far smaller; anything bigger is not a page.
+                if response_data.len() + data.len() > MAX_PAGE_BYTES {
+                    return Ok(0);
+                }
                 response_data.extend_from_slice(data);
                 Ok(data.len())
             })?;

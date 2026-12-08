@@ -59,7 +59,7 @@ cms_dl [OPTIONS]
 ```
 
 - `-u, --username <USERNAME>` - Your GIU account username
-- `-p, --password <PASSWORD>` - Your GIU account password
+- `-p, --password <PASSWORD>` - Your GIU account password (one starting with `-` works too)
 - `--path <PATH>` - Where all downloaded content is saved
 - `--config <PATH>` - Use this config file instead of `./config.toml`
 - `--courses <IDS>` - Course IDs to download (downloads all if not specified), e.g. `--courses=34,2488`
@@ -74,9 +74,13 @@ the login works, so a mistyped password is never saved. Changing the username ne
 password too (`-u` with `-p`, or answer the prompt). A relative `--path` is resolved
 against the current folder before it is saved.
 
-When the tool isn't running in a terminal (a scheduled task, a script), it can't ask, so
-a missing username, password or save folder stops the run with an error that says which
-value to add.
+When the tool isn't running in a terminal (a scheduled task, a script, or with its output
+redirected), it can't ask, so a missing username, password or save folder stops the run
+with an error that names the value and the full path of the config file.
+
+**Scheduled tasks** start in `C:\Windows\System32` unless told otherwise, so `./config.toml`
+is looked for there. Set the task's "Start in" folder to where your `config.toml` is, or
+pass `--config C:\path\to\config.toml`.
 
 ### Examples
 
@@ -97,14 +101,14 @@ your courses with their IDs instead of downloading everything.
 #### Choosing courses
 With `--pick`, or `interactive_filtering = true` in the config (and no `--courses`), a list
 of your courses is shown:
-- Arrow keys move, Space selects/deselects, Enter confirms
-- Esc downloads all courses
-- Enter with nothing selected stops without downloading (exit code 0)
+- Arrow keys move, Space selects/deselects, `a` selects or clears all, Enter confirms
+- Esc or `q` cancels without downloading (exit code 0)
+- Enter with nothing selected also stops without downloading (exit code 0)
 
 Each entry shows the course code, title and semester.
 
 When the tool isn't running in a terminal (e.g. a scheduled task), the list is skipped and
-all courses are downloaded.
+all courses are downloaded; with `--pick` the run stops at once with an error instead.
 
 ### Exit codes
 
@@ -114,17 +118,21 @@ all courses are downloaded.
 | 1 | The run could not start or was stopped by an error (unknown option, bad config, login failed, another run using the same folder, ...) |
 | 2 | The run finished but some files failed; run again to retry them |
 
-`--help` and `--version` exit with 0.
+`--help` and `--version` exit with 0. A run stopped with Ctrl+C ends with Windows' own
+code for that (not 0, 1 or 2); nothing is lost, the next run carries on.
 
 ## Configuration File
 
 Settings are stored in `config.toml` in the current working directory (or the file given
 with `--config`). It is created after the first successful login and updated when you
-pass `-u`, `-p` or `--path`. Updates change only those values: your comments, formatting
-and any other entries are kept (unknown entries are reported as a warning, in case of a
-typo). Missing sections or entries fall back to their defaults. If the file can't be
-read, the error names the file and the problem; fix it or delete it to set up again. The
-8-character password rule applies to the password in the file and to `-p` as well.
+pass `-u`, `-p` or `--path`. Updates change only those values: your comments, formatting,
+line endings and any other entries are kept (unknown entries are reported as a warning,
+in case of a typo). The optional entries fall back to their defaults; username, password
+and save folder are asked for (or, without a terminal, reported as missing). If the file
+can't be read, the error names the file, the line and the problem, without ever quoting
+the password line; fix it or delete it to set up again. The 8-character password rule
+applies to the password in the file and to `-p` as well. A relative `save_path` in the
+file is relative to the config file's folder.
 
 ### Configuration Entries
 
@@ -138,7 +146,7 @@ password = "your_password"
 interactive_filtering = false
 
 [download_options]
-# Files downloaded at the same time. Default: 3
+# Files downloaded at the same time. Default: 3, at most 8
 max_concurrency = 3
 
 # Largest file to download, in bytes. Default: no limit.
@@ -155,7 +163,7 @@ save_path = "/path/to/downloads"
 | `credentials.password` | Yes | | Your GIU CMS account password (minimum 8 characters) |
 | `general_options.interactive_filtering` | No | false | Show the course list before downloading |
 | `download_options.save_path` | Yes | | Folder where all content is saved |
-| `download_options.max_concurrency` | No | 3 | Number of files downloaded at the same time |
+| `download_options.max_concurrency` | No | 3 | Number of files downloaded at the same time (at most 8) |
 | `download_options.max_file_size` | No | none | Files larger than this many bytes are not downloaded |
 
 On Windows, write paths with doubled backslashes or forward slashes:
@@ -180,46 +188,66 @@ file's **title** whenever it is clear ("Sheet 3 Solution", "Lecture 5", "Syllabu
 Lectures, Tutorials, Tutorial Solutions, Extra Problems, Assignments,
 Assignment Solutions, Labs, Lab Solutions, Projects, Exams, Exam Solutions, Solutions,
 Books, Examples, Forms, Guidelines, Supplementary Notes, Other. Titles in German and
-Arabic (Folien, Klausur, محاضرة, واجب, ...) are recognised too. Formula sheets go to Supplementary Notes. Rules live in
-`src/downloader/sorting.rs`.
+Arabic (Folien, Klausur, Kapitel, محاضرة, واجب, الشيت, ...) are recognised too. Formula
+sheets go to Supplementary Notes. "Solution" counts as an answer key only next to a
+document word or number ("Sheet 3 Solution", "Solution 2"), so "Pharmaceutical Solutions"
+or "Lab 1 - Preparation of Solutions" stay with lectures and labs. When the CMS label is
+specific (lecture slides, lab manual...), weak title words like "instructions", "sample"
+or "forms" don't override it. Rules live in `src/downloader/sorting.rs`.
 
 Other folders and files in a course folder:
 - `Descriptions/` - the text of CMS items (announcements, and notes attached to files),
-  rewritten when the text on the CMS changes
-- `Videos.txt` - links to the course's videos, which are not downloaded
+  rewritten when the text on the CMS changes. A file there that the tool didn't write
+  (your own notes) is never overwritten; the CMS text gets a ` (2)` name instead.
+- `Videos.txt` - links to the course's videos (CMS videos and YouTube/Vimeo links),
+  which are not downloaded. If you already have a `Videos.txt` of your own, the list goes
+  to `Videos (CMS).txt`.
 
-Names are made safe for Windows and kept short enough (paths stay under 240 characters)
-for Explorer and Office to open them. Items with the same name get ` (2)`, ` (3)`…
-suffixes. Downloads are written to a `.part` file first, so a failed download leaves
-nothing half-written behind; `.part` files left by a run that was killed are deleted at
-the start of the next run.
+Names are made safe for Windows and kept short enough (paths stay under 240 characters,
+counted the way Windows counts them) for Explorer and Office to open them. Long names
+keep their start and end ("… Part 2"), so names that differ only at the end stay
+different. Invisible characters (zero-width and text-direction marks) are removed. If
+your save folder is so deep that some paths still go over Windows' 260-character limit,
+the summary warns you. Items with the same name get ` (2)`, ` (3)`… suffixes.
+
+Downloads are written to a `<name>.cmsdl-part` file first, so a failed download leaves
+nothing half-written behind; such files left by a run that was killed are deleted at the
+start of the next run. Other programs' `.part` files are never touched. A finished
+download never replaces a file that appeared at its name during the run.
 
 A download that turns out to be a web page (for example the CMS login page served in
-place of a PDF) is rejected and reported as failed, not saved as a broken file. An empty
-file is saved but listed as a warning.
+place of a PDF) is rejected and reported as failed, not saved as a broken file. Files
+from download scripts (`download.aspx?id=…`) are named after what the server sends
+(`Week 3.pdf`, not `Week 3.aspx`). An empty file is not saved; it is listed as not
+available and tried again next run.
 
-Links to other sites (Google Drive, YouTube, ...) are fetched without your CMS login: your
-username and password are only ever sent to the CMS itself.
+Links to other sites (Google Drive, OneDrive, ...) are fetched without your CMS login: your
+username and password are only ever sent to the CMS itself. If such a link opens a web
+page rather than a file, it is listed as not available with the link to open in a
+browser.
 
 ### Keeping the folder in sync
 The tool remembers which CMS upload each file came from, in `.cmsdl-links.tsv` in the
-save folder. The list is saved after every file, so a run that is interrupted (closed
-window, power cut) loses nothing: files it already saved are recognised next time. If
-the list exists but can't be read, the run stops instead of starting over; damaged
-lines are skipped with a warning and the original is kept as `.cmsdl-links.tsv.bak`.
-That lets it:
+save folder, together with the course each file belongs to. The list is saved regularly
+during a run; files saved by a run that was interrupted (closed window, power cut) are
+recognised by name next time, so nothing is downloaded twice. If the list exists but
+can't be read, the run stops instead of starting over; damaged lines are skipped with a
+warning and the original is kept as `.cmsdl-links.tsv.bak`. That lets it:
 - **Save new versions**: when a professor replaces a file, the new version is saved
   next to the old one as `<Title> (updated <upload date>).<ext>`; the old file is kept.
 - **Move instead of re-download**: when a file now belongs in another folder (the
   sorting rules improved, or the course was renamed on the CMS), the existing file is
   moved there and empty folders are removed. Upgrading from an older version of the
-  tool therefore just reorganises your folder. A move never overwrites a file that is
-  already there, and files only move within the same semester.
+  tool therefore just reorganises your folder. Renaming a semester on the CMS is handled
+  the same way. A move never overwrites a file that is already there, and files only
+  move within their own course: a file two courses share is saved in each of them and
+  never pulled from one into the other, and a course you retake is kept apart.
 - **Skip duplicates**: professors sometimes upload the same file twice. Each new download
-  is compared byte-for-byte with the other downloaded files of its course; identical
-  copies are removed (the one that sorts first is kept) and listed in
-  `.cmsdl-duplicates.txt`. Files you put in the folder yourself are never compared or
-  removed. If you delete the kept copy, the other one is downloaded again.
+  is compared byte-for-byte with the other files of its course, including files you put
+  there yourself; identical new copies are removed (the one that sorts first is kept, and
+  a file that was already there always wins) and listed in `.cmsdl-duplicates.txt`. Your
+  own files are never removed. If you delete or change the kept copy (annotate it, say),
+  the other one is downloaded again.
 
 If you delete a downloaded file, the next run downloads it again.
 
@@ -235,14 +263,15 @@ released automatically when the run ends, even if it crashes).
 
 ### Retries and summary
 Network hiccups (dropped connections, timeouts, HTTP 408/429/5xx) are retried, up to 3
-attempts per file in total. If the CMS refuses 3 files in a row with HTTP 401, the
-login is taken to have stopped working and the remaining files are not tried; they are
+attempts per file in total; a busy server's "retry after" hint is respected (up to a
+minute). If the CMS itself refuses 3 files in a row with HTTP 401, the
+login is taken to have stopped working (refusals from other sites don't count) and the remaining files are not tried; they are
 all listed as failed, nothing is dropped silently. At the end a summary shows what was
 downloaded, updated, moved, already up to date, skipped as duplicates and failed, plus
 any warnings.
 
-Files the professor removed from the CMS (HTTP 404/410) and files over `max_file_size`
-are listed separately as **not available**. They are not retried and don't make the run
+Files the professor removed from the CMS (HTTP 404/410), empty files, links that open a
+web page and files over `max_file_size` are listed separately as **not available**. They are not retried and don't make the run
 count as failed. Re-running only fetches what's missing. If the layout of a course page
 changes so that some items can't be read, the summary warns about it.
 
@@ -251,15 +280,23 @@ changes so that some items can't be read, the summary warns about it.
 - The `config.toml` file contains your credentials in plain text
 - Ensure the configuration file has appropriate permissions
 - The file is included in `.gitignore` to prevent accidental commits
-- `-p` on the command line stays in your shell history; prefer the prompt or the config file
+- `-p` on the command line stays in your shell history and is visible in the process
+  list (and in a scheduled task's settings); prefer the prompt or the config file
+- On Windows the file gets your user folder's normal permissions; on macOS/Linux it is
+  made readable only by you
 
 ## Troubleshooting
 
-### "Config file not found"
-This is normal on first run. The application will guide you through creating a new configuration.
+### "No config file at ..."
+This is normal on first run. The application asks for your settings and saves them once
+the login works.
 
-### "Invalid path"
-Ensure the path specified in `save_path` is valid and accessible.
+### "... is missing in C:\Windows\System32\config.toml"
+The tool ran in a different folder than you expected (typical for scheduled tasks). See
+"Scheduled tasks" above.
+
+### "... is a file, not a folder"
+`save_path` (or `--path`) names an existing file. Choose a folder.
 
 ### "Password must be at least 8 characters long"
 Passwords must be at least 8 characters, whether typed at the prompt, passed with `-p` or
@@ -274,7 +311,7 @@ for another open terminal or a scheduled task).
 - Check your internet connection
 - Ensure you can log in to GIU CMS through a web browser
 
-### "Could not find the course list" / files missing
+### "Could not find the course list", "could not read any of its rows" / files missing
 GIU may have changed the CMS page layout. Save the pages the tool fetches and inspect them:
 ```powershell
 $env:CMSDL_DUMP_DIR = "cms_dump"; cms_dl

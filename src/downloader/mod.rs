@@ -53,6 +53,23 @@ const MIN_FILE_CHARS: usize = 30;
 const SUFFIX_RESERVE: usize = 26;
 
 impl Handler for DownloadHandler {
+    fn header(&mut self, data: &[u8]) -> bool {
+        let line = String::from_utf8_lossy(data);
+        if line.starts_with("HTTP/") {
+            // A new response (after a redirect or the login handshake).
+            self.content_disposition = None;
+            self.retry_after = None;
+        } else if let Some((name, value)) = line.split_once(':') {
+            let value = value.trim();
+            if name.eq_ignore_ascii_case("content-disposition") {
+                self.content_disposition = Some(value.to_string());
+            } else if name.eq_ignore_ascii_case("retry-after") {
+                self.retry_after = value.parse().ok();
+            }
+        }
+        true
+    }
+
     fn write(&mut self, data: &[u8]) -> Result<usize, WriteError> {
         let Some(file) = self.file.as_mut() else {
             return Ok(0);
@@ -149,18 +166,27 @@ impl DownloadableItem {
             MAX_FOLDER_CHARS,
         ));
 
-        let ext = link_extension(download_link);
-        // "Lecture 5.pdf" linking to a .pdf would otherwise become "Lecture 5.pdf.pdf".
+        let mut ext = link_extension(download_link);
+        // "data.tar.gz" keeps both parts.
+        if let Some(e) = &ext
+            && matches!(e.as_str(), "gz" | "bz2" | "xz")
+            && link_stem(download_link).to_ascii_lowercase().ends_with(".tar")
+        {
+            ext = Some(format!("tar.{e}"));
+        }
+        // "Lecture 5.pdf" (or "Lecture 5.pdf.pdf") linking to a .pdf would otherwise
+        // become "Lecture 5.pdf.pdf".
         let title = match &ext {
             Some(ext) => {
-                let t = self.title.trim();
+                let mut t = self.title.trim();
                 let suffix = format!(".{ext}");
-                match t.len().checked_sub(suffix.len()) {
-                    Some(i) if i > 0
-                        && t.is_char_boundary(i)
-                        && t[i..].eq_ignore_ascii_case(&suffix) => t[..i].to_string(),
-                    _ => t.to_string(),
+                while let Some(i) = t.len().checked_sub(suffix.len())
+                    && t.is_char_boundary(i)
+                    && t[i..].eq_ignore_ascii_case(&suffix)
+                {
+                    t = t[..i].trim_end();
                 }
+                t.to_string()
             }
             None => self.title.clone(),
         };
@@ -199,7 +225,7 @@ impl DownloadableItem {
 /// current folder, so both are taken into account.
 fn file_budget(dir: &Path, ext: Option<&str>) -> usize {
     let full = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let used = full.to_string_lossy().encode_utf16().count() + 1 + ext.map_or(0, |e| e.len() + 1);
+    let used = units(&full.to_string_lossy()) + 1 + ext.map_or(0, |e| e.len() + 1);
     MAX_PATH_CHARS
         .saturating_sub(used + SUFFIX_RESERVE)
         .clamp(MIN_FILE_CHARS, MAX_FILE_CHARS)
@@ -224,23 +250,96 @@ fn course_dir(base: &Path, course: &Course) -> PathBuf {
 
 /// Extension of the file a CMS download link points at, ignoring any query string.
 fn link_extension(link: &str) -> Option<String> {
-    let path = link.trim().split(['?', '#']).next()?;
-    let file = path.rsplit(['/', '\\']).next()?;
+    let file = link_stem(link);
     let (_, ext) = file.rsplit_once('.')?;
+    is_extension(ext).then(|| ext.to_ascii_lowercase())
+}
 
-    if !ext.is_empty() && ext.len() <= 10 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
-        Some(ext.to_ascii_lowercase())
-    } else {
-        None
+/// The file name at the end of a link, without query or fragment.
+fn link_stem(link: &str) -> &str {
+    let path = link.trim().split(['?', '#']).next().unwrap_or("");
+    path.rsplit(['/', '\\']).next().unwrap_or("")
+}
+
+/// A short alphanumeric tail that starts with a letter ("pdf", "mp4"), or one of the
+/// few real extensions that don't. "Notes 3.1", "Week 3.5a" and "Fig.1b" have none.
+fn is_extension(ext: &str) -> bool {
+    (1..=10).contains(&ext.len())
+        && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        && (ext.starts_with(|c: char| c.is_ascii_alphabetic())
+            || matches!(ext.to_ascii_lowercase().as_str(), "7z" | "3gp" | "3g2"))
+}
+
+/// Length as Windows counts it (UTF-16 units: an emoji counts twice).
+fn units(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// Invisible formatting characters (zero-width and text-direction marks). They make
+/// names that look the same differ, and a right-to-left override can disguise an
+/// extension (U+202E followed by "fdp.exe" shows as "exe.pdf").
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}')
+}
+
+/// Source files keep their underscores ("my_script.py").
+fn looks_like_code_file(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "py" | "ipynb" | "c" | "h" | "cpp" | "hpp" | "java" | "js" | "ts" | "m" | "r" | "sql"
+                | "cs" | "go" | "rs" | "kt" | "swift" | "sh" | "asm" | "v" | "vhd" | "mat"
+        )
+    })
+}
+
+/// Shortens `name` to at most `max` UTF-16 units. The end is kept as well as the
+/// start ("Analysis … Part 2"), since that is often what tells two names apart.
+fn shorten(name: &str, max: usize) -> String {
+    if units(name) <= max {
+        return name.to_string();
     }
+    const GAP: &str = " … ";
+    let take_units = |chars: &mut dyn Iterator<Item = char>, budget: usize| {
+        let mut out = String::new();
+        for c in chars {
+            if units(&out) + c.len_utf16() > budget {
+                break;
+            }
+            out.push(c);
+        }
+        out
+    };
+    let room = max.saturating_sub(units(GAP));
+    let tail_budget = room / 3;
+    let head_budget = room - tail_budget;
+    let mut head = take_units(&mut name.chars(), head_budget);
+    if let Some(i) = head.rfind(' ').filter(|&i| units(&head[..i]) > head_budget / 2) {
+        head.truncate(i);
+    }
+    let mut tail: String = take_units(&mut name.chars().rev(), tail_budget).chars().rev().collect();
+    if let Some(i) = tail.find(' ').filter(|&i| units(&tail[i..]) > tail_budget / 2) {
+        tail = tail[i + 1..].to_string();
+    }
+    let joined = format!("{}{GAP}{}", head.trim_end(), tail.trim_start());
+    // Very small budgets: just cut.
+    if units(&joined) > max || tail.trim().is_empty() {
+        return take_units(&mut name.chars(), max);
+    }
+    joined
 }
 
 /// Make a string safe to use as a single file or folder name on Windows, macOS and
 /// Linux, at most `max_chars` characters long.
 pub(crate) fn sanitize_component(name: &str, max_chars: usize) -> String {
     let mut cleaned = String::with_capacity(name.len());
+    let keep_underscores = looks_like_code_file(name.trim());
     for c in name.chars() {
         match c {
+            c if is_invisible(c) => {}
+            '_' if keep_underscores => cleaned.push('_'),
             ':' => cleaned.push_str(" - "),
             '/' | '\\' | '|' => cleaned.push('-'),
             '"' => cleaned.push('\''),
@@ -254,14 +353,7 @@ pub(crate) fn sanitize_component(name: &str, max_chars: usize) -> String {
     }
     let mut cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
 
-    // Cut long names at a word boundary.
-    if cleaned.chars().count() > max_chars {
-        let cut: String = cleaned.chars().take(max_chars).collect();
-        cleaned = match cut.rfind(' ') {
-            Some(i) if cut[..i].chars().count() > max_chars / 2 => cut[..i].to_string(),
-            _ => cut,
-        };
-    }
+    cleaned = shorten(&cleaned, max_chars);
 
     // Drop dangling separators ("Group-Report-") and trailing dots/spaces Windows
     // rejects. A leading dot is kept when it is part of a word (".NET Basics").
@@ -269,6 +361,8 @@ pub(crate) fn sanitize_component(name: &str, max_chars: usize) -> String {
     loop {
         let trimmed = cleaned.trim_start_matches(['-', ' ']);
         let trimmed = match trimmed.strip_prefix('.') {
+            // "..secret" would still be a hidden ".secret" on macOS and Linux.
+            Some(rest) if rest.starts_with('.') => rest.trim_start_matches('.'),
             Some(rest) if !rest.starts_with(|c: char| c.is_alphanumeric()) => rest,
             _ => trimmed,
         };
@@ -282,7 +376,9 @@ pub(crate) fn sanitize_component(name: &str, max_chars: usize) -> String {
     // "composites" -> "Composites", but "iPhone notes", "eBook" and "x86 basics" stay
     // as they are.
     let first_word = cleaned.split(' ').next().unwrap_or("");
-    let cleaned = if !first_word.is_empty() && first_word.chars().all(char::is_lowercase) {
+    let cleaned = if first_word.starts_with(|c: char| c.is_ascii_lowercase())
+        && first_word.chars().all(char::is_lowercase)
+    {
         let mut chars = cleaned.chars();
         match chars.next() {
             Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -292,10 +388,10 @@ pub(crate) fn sanitize_component(name: &str, max_chars: usize) -> String {
         cleaned
     };
 
-    const RESERVED: [&str; 26] = [
+    const RESERVED: [&str; 32] = [
         "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6",
         "COM7", "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7",
-        "LPT8", "LPT9", "CONIN$", "CONOUT$",
+        "LPT8", "LPT9", "CONIN$", "CONOUT$", "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³",
     ];
     let stem = cleaned.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
 
@@ -316,13 +412,15 @@ pub(crate) fn split_name(path: &Path) -> (String, Option<String>) {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let lower = name.to_ascii_lowercase();
+    for double in [".tar.gz", ".tar.bz2", ".tar.xz"] {
+        if lower.ends_with(double) && name.len() > double.len() {
+            let i = name.len() - double.len();
+            return (name[..i].to_string(), Some(name[i + 1..].to_string()));
+        }
+    }
     match name.rsplit_once('.') {
-        Some((stem, ext))
-            if !stem.is_empty()
-                && (1..=10).contains(&ext.len())
-                && ext.chars().all(|c| c.is_ascii_alphanumeric())
-                && ext.chars().any(|c| c.is_ascii_alphabetic()) =>
-        {
+        Some((stem, ext)) if !stem.is_empty() && is_extension(ext) => {
             (stem.to_string(), Some(ext.to_string()))
         }
         _ => (name, None),
@@ -375,10 +473,24 @@ struct Plan {
     duplicates: usize,
     /// Files already downloaded that now belong somewhere else (from, to).
     moves: Vec<(PathBuf, PathBuf)>,
-    /// Text of CMS items, saved as `.txt` files (path, text).
-    descriptions: Vec<(PathBuf, String)>,
+    /// Text of CMS items, saved as `.txt` files.
+    descriptions: Vec<TextFile>,
     /// course folder -> (title, absolute link) of each video, for `Videos.txt`.
     videos: BTreeMap<PathBuf, Vec<(String, String)>>,
+    /// Files whose full path is too long for many Windows programs.
+    long_paths: usize,
+}
+
+/// Paths longer than this can't be opened by Explorer, Office and most programs.
+const WINDOWS_PATH_LIMIT: usize = 259;
+
+/// The text of a CMS item, to be saved in the course's `Descriptions` folder.
+struct TextFile {
+    path: PathBuf,
+    text: String,
+    /// Link-list key (see `text_key`), so the file is found again next run.
+    key: String,
+    course: String,
 }
 
 fn plan_downloads(
@@ -427,14 +539,16 @@ fn plan_downloads(
 
     let mut plan = Plan::default();
     let mut taken = HashSet::new();
-    // link -> whether it was queued in this run
+    // (course, link) -> whether it was queued in this run. Per course: a file two
+    // courses share is saved in both.
     let mut seen: HashMap<String, bool> = HashMap::new();
     let present = |p: &Path| p.exists() || dedup.is_skipped(p);
 
     for (order, mut item) in items.into_iter().enumerate() {
         let course_dir = course_dir(save_path, &item.course);
+        let course = course_key(&item.course);
 
-        if item.content_type == ContentType::VoD {
+        if item.content_type == ContentType::VoD || is_video_site(&item.url) {
             if item.download_link.is_some() {
                 plan.videos
                     .entry(course_dir)
@@ -448,18 +562,53 @@ fn plan_downloads(
             && !text.is_empty()
             && text != item.title.trim()
         {
-            let path = disambiguate(item.description_path(save_path), &mut taken);
-            plan.descriptions.push((path, text.to_string()));
+            let key = text_key(&item);
+            let recorded = links
+                .holders(&key)
+                .into_iter()
+                .find(|(p, c)| c.as_deref() == Some(course.as_str()) && p.exists())
+                .map(|(p, _)| p);
+            let path = match recorded {
+                // The same item's note from an earlier run keeps its name.
+                Some(p) => {
+                    taken.insert(path_key(&p));
+                    p
+                }
+                None => {
+                    let base = item.description_path(save_path);
+                    let mut path = disambiguate(base.clone(), &mut taken);
+                    // A file there that this tool didn't write for this item is yours
+                    // (or another item's): leave it alone.
+                    while path.exists()
+                        && links.get(&path) != Some(key.as_str())
+                        && fs::read_to_string(&path).ok().as_deref() != Some(text)
+                    {
+                        path = disambiguate(base.clone(), &mut taken);
+                    }
+                    path
+                }
+            };
+            plan.descriptions.push(TextFile {
+                path,
+                text: text.to_string(),
+                key,
+                course: course.clone(),
+            });
         }
 
         let Some(target) = item.path(save_path) else {
             continue;
         };
+        let full = std::path::absolute(&target).unwrap_or_else(|_| target.clone());
+        if units(&full.to_string_lossy()) + SUFFIX_RESERVE > WINDOWS_PATH_LIMIT {
+            plan.long_paths += 1;
+        }
         item.course_dir = course_dir;
         item.order = order;
         let link = item.link.clone();
+        let seen_key = format!("{course}\t{link}");
 
-        if let Some(&queued) = seen.get(&link) {
+        if let Some(&queued) = seen.get(&seen_key) {
             // The same upload listed twice: one copy is enough.
             if queued {
                 plan.duplicates += 1;
@@ -469,21 +618,27 @@ fn plan_downloads(
             continue;
         }
 
-        // 1. This upload was downloaded before; it may have to move. Only files of
-        // the same semester count, so a file is never pulled out of another
-        // semester's folder when a course reuses an upload.
-        let season = item_season_key(&item.course_dir);
+        // 1. This upload was downloaded for this course before; it may have to move.
+        // Only the course's own files count, so a file is never pulled out of
+        // another course (or another semester of the same course).
         let holders: Vec<PathBuf> = links
-            .paths_for(&link)
+            .holders(&link)
             .into_iter()
-            .filter(|p| path_key(p).starts_with(&season) && present(p))
+            .filter(|(p, c)| match c {
+                Some(c) => *c == course,
+                None => legacy_holder_matches(p, &item.course_dir, &item.course),
+            })
+            .map(|(p, _)| p)
+            .filter(|p| present(p))
             .collect();
         if !holders.is_empty() {
-            seen.insert(link, false);
+            seen.insert(seen_key, false);
             if let Some(p) = holders.iter().find(|p| same_dir(p, &target)) {
                 taken.insert(path_key(p));
+                links.set_in(p, &link, Some(&course));
                 plan.up_to_date += 1;
             } else if let Some(p) = holders.iter().find(|p| p.exists()) {
+                links.set_in(p, &link, Some(&course));
                 // The sorting rules or the course name changed: move the file (keeping
                 // its name, which may carry an "(updated …)" suffix).
                 let base = target.with_file_name(p.file_name().unwrap_or_default());
@@ -508,18 +663,20 @@ fn plan_downloads(
                 item.is_update = is_update;
                 item.target = Some(candidate);
                 plan.queue.push_back(item);
-                seen.insert(link, true);
+                seen.insert(seen_key, true);
                 break;
             }
             match links.get(&candidate) {
-                None => {
+                None if candidate.exists() => {
                     // Downloaded before links were tracked, or by a run that was
                     // interrupted before it could record it: assume it's current.
-                    links.set(&candidate, &link);
+                    links.set_in(&candidate, &link, Some(&course));
                     plan.up_to_date += 1;
-                    seen.insert(link, false);
+                    seen.insert(seen_key, false);
                     break;
                 }
+                // Only the name of a skipped duplicate: nothing there to adopt.
+                None => {}
                 Some(old) if !is_update && !current.contains(old) => {
                     // Same title, new upload: keep the old file and add the new
                     // version next to it.
@@ -553,6 +710,15 @@ fn execute_moves(
 ) {
     let mut emptied = BTreeSet::new();
     for (from, to) in moves {
+        // Planned not to, but something may have appeared there since.
+        if to.exists() {
+            summary.warnings.push(format!(
+                "did not move {} to {}: a file with that name is already there",
+                from.display(),
+                to.display()
+            ));
+            continue;
+        }
         let result = to
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
@@ -566,10 +732,10 @@ fn execute_moves(
             continue;
         }
         if let Some(link) = links.get(from).map(str::to_string) {
+            let course = links.course(from).map(str::to_string);
             links.remove(from);
-            links.set(to, &link);
-            // Record each move at once, so a crash part-way can't lose track of it.
-            if let Err(e) = links.save() {
+            links.set_in(to, &link, course.as_deref());
+            if let Err(e) = links.save_if_due() {
                 summary.warnings.push(format!("could not save the link list: {e}"));
             }
         }
@@ -595,17 +761,18 @@ fn execute_moves(
 }
 
 /// Saves the text of CMS items, rewriting a file only when the text changed.
-fn write_descriptions(descriptions: &[(PathBuf, String)], summary: &mut Summary) {
-    for (path, text) in descriptions {
+fn write_descriptions(descriptions: &[TextFile], links: &mut links::Links, summary: &mut Summary) {
+    for TextFile { path, text, key, course } in descriptions {
         if fs::read_to_string(path).is_ok_and(|old| old == *text) {
+            links.set_in(path, key, Some(course));
             continue;
         }
-        let result = path
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(path, text));
+        let result = links::write_atomic(path, text.as_bytes());
         match result {
-            Ok(()) => summary.descriptions += 1,
+            Ok(()) => {
+                links.set_in(path, key, Some(course));
+                summary.descriptions += 1;
+            }
             Err(e) => summary.failed.push((
                 path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
                 format!("could not save text: {e}"),
@@ -614,6 +781,8 @@ fn write_descriptions(descriptions: &[(PathBuf, String)], summary: &mut Summary)
     }
 }
 
+const VIDEOS_HEADER: &str = "Videos for this course";
+
 /// Writes `Videos.txt` in each course folder listing the course's video links
 /// (videos are not downloaded). Returns (videos listed, files written).
 fn write_video_lists(
@@ -621,16 +790,20 @@ fn write_video_lists(
 ) -> std::io::Result<(usize, usize)> {
     let (mut listed, mut written) = (0, 0);
     for (dir, list) in videos {
-        let mut body = String::from(
-            "Videos for this course (open the links in a browser while logged in to the CMS):\r\n\r\n",
+        let mut body = format!(
+            "{VIDEOS_HEADER} (open the links in a browser while logged in to the CMS):\r\n\r\n"
         );
         for (title, link) in list {
             body.push_str(&format!("{title}\r\n{link}\r\n\r\n"));
         }
-        let path = dir.join(sorting::VIDEOS_FILE);
+        let mut path = dir.join(sorting::VIDEOS_FILE);
+        let old = fs::read_to_string(&path).ok();
+        // A Videos.txt you wrote yourself is left alone.
+        if old.as_deref().is_some_and(|o| !o.starts_with(VIDEOS_HEADER)) {
+            path = dir.join(sorting::VIDEOS_FILE_ALT);
+        }
         if fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
-            fs::create_dir_all(dir)?;
-            fs::write(&path, body)?;
+            links::write_atomic(&path, body.as_bytes())?;
             written += 1;
         }
         listed += list.len();
@@ -654,9 +827,7 @@ fn link_id(url: &str) -> String {
     // ("dl.aspx?id=5") need theirs.
     let path = match path.split_once('?') {
         Some((file, _))
-            if link_extension(file).is_some_and(|ext| {
-                !matches!(ext.as_str(), "aspx" | "asp" | "ashx" | "php" | "jsp" | "cgi" | "pl" | "py")
-            }) =>
+            if link_extension(file).is_some_and(|ext| !is_script_extension(&ext)) =>
         {
             file
         }
@@ -693,8 +864,13 @@ fn cms_origin() -> String {
 fn absolute_url(origin: &str, link: &str) -> String {
     let origin = origin.trim_end_matches('/');
     let link = link.trim();
-    if link.starts_with("http://") || link.starts_with("https://") {
+    let lower = link.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
         link.to_string()
+    } else if link.starts_with("//") {
+        // Protocol-relative: same scheme as the CMS.
+        let scheme = origin.split_once("://").map_or("https", |(s, _)| s);
+        format!("{scheme}:{link}")
     } else if link.starts_with('/') {
         format!("{origin}{link}")
     } else {
@@ -703,10 +879,44 @@ fn absolute_url(origin: &str, link: &str) -> String {
     }
 }
 
+/// Added to the name of a file while it downloads. Specific to this tool, so the
+/// clean-up at the start of a run never touches anyone else's `.part` files (a
+/// browser's, in a Downloads folder).
+pub(crate) const PART_SUFFIX: &str = ".cmsdl-part";
+
 fn part_path(target: &Path) -> PathBuf {
     let mut name = target.file_name().unwrap_or_default().to_os_string();
-    name.push(".part");
+    name.push(PART_SUFFIX);
     target.with_file_name(name)
+}
+
+/// Which course a file belongs to, for the link list: stays the same when the
+/// course or the semester is renamed on the CMS.
+fn course_key(course: &Course) -> String {
+    format!("c{}s{}", course.course_id, course.season_id)
+}
+
+/// The link-list key for an item's text note.
+fn text_key(item: &DownloadableItem) -> String {
+    let what = if item.link.is_empty() { item.title.trim().to_lowercase() } else { item.link.clone() };
+    links::normalize_link(&format!("text:{what}"))
+}
+
+/// A recorded file from before the link list stored courses: it counts for this
+/// item if it is in the same semester and in this course's folder (or a folder
+/// with the same course code, the course having been renamed).
+fn legacy_holder_matches(holder: &Path, course_dir: &Path, course: &Course) -> bool {
+    let season = item_season_key(course_dir);
+    let key = path_key(holder);
+    let Some(rest) = key.strip_prefix(&season) else {
+        return false;
+    };
+    let folder = rest.split('/').next().unwrap_or_default();
+    let own = path_key(course_dir);
+    let own = own.rsplit('/').next().unwrap_or_default();
+    folder == own
+        || (!course.code.trim().is_empty()
+            && folder.starts_with(&format!("{} - ", course.code.trim().to_lowercase())))
 }
 
 /// `[0007] CSEN303 | Lecture 5 - Database        ` (cut with "…" when too long).
@@ -750,17 +960,27 @@ fn is_permanent(status: u32, too_big: bool) -> bool {
     too_big || matches!(status, 404 | 410)
 }
 
+/// Most files downloaded at the same time, whatever the config says.
+const MAX_CONCURRENCY: usize = 8;
+
 /// After this many 401 answers in a row the login is taken to have stopped working.
 const MAX_401_IN_A_ROW: usize = 3;
 
 /// Ends a progress bar, leaving one line with the result.
 fn finish_bar(pb: &ProgressBar, msg: impl AsRef<str>) {
-    pb.println(format!("{} {}", pb.prefix(), msg.as_ref()));
+    let line = format!("{} {}", pb.prefix(), msg.as_ref());
+    if pb.is_hidden() {
+        // Not a terminal (a log file): the bars aren't drawn, print the line itself.
+        eprintln!("{}", line.trim_end());
+    } else {
+        pb.println(line);
+    }
     pb.finish_and_clear();
 }
 
-/// Deletes `.part` files left by a run that was interrupted (the folder is locked,
-/// so none of them belongs to a running download).
+/// Deletes unfinished downloads left by a run that was interrupted (the folder is
+/// locked, so none of them belongs to a running download). Only this tool's own
+/// [`PART_SUFFIX`] files are touched.
 fn remove_stale_parts(dir: &Path) -> usize {
     let mut removed = 0;
     let Ok(entries) = fs::read_dir(dir) else {
@@ -772,7 +992,7 @@ fn remove_stale_parts(dir: &Path) -> usize {
             Ok(t) if t.is_dir() => removed += remove_stale_parts(&path),
             Ok(t)
                 if t.is_file()
-                    && path.extension().is_some_and(|e| e == "part")
+                    && path.to_string_lossy().ends_with(PART_SUFFIX)
                     && fs::remove_file(&path).is_ok() =>
             {
                 removed += 1;
@@ -787,7 +1007,7 @@ fn describe_status(status: u32) -> String {
     match status {
         401 => "the CMS refused access to this file (HTTP 401)".to_string(),
         403 => "access denied by the CMS (HTTP 403)".to_string(),
-        404 | 410 => "no longer on the CMS (HTTP 404); the professor may have removed it".to_string(),
+        404 | 410 => format!("no longer on the CMS (HTTP {status}); the professor may have removed it"),
         s => format!("the CMS answered HTTP {s}"),
     }
 }
@@ -858,10 +1078,14 @@ fn start_next_download(
             max_file_size: options.max_file_size,
             error_msg: None,
             item: Some(item),
+            sent_login: false,
+            content_disposition: None,
+            retry_after: None,
         });
 
         // Links to other sites are fetched without your login.
         let send_login = same_origin(&url, origin);
+        easy.get_mut().sent_login = send_login;
         let setup = (|| -> Result<(), curl::Error> {
             if send_login {
                 easy.http_auth(Auth::new().ntlm(true))?;
@@ -876,6 +1100,7 @@ fn start_next_download(
             easy.low_speed_limit(1024)?;
             easy.low_speed_time(Duration::from_secs(60))?;
             easy.connect_timeout(Duration::from_secs(30))?;
+            easy.ssl_options(curl::easy::SslOpt::new().revoke_best_effort(true))?;
             Ok(())
         })();
 
@@ -914,6 +1139,7 @@ fn start_next_download(
 fn finish_success(
     handler: &mut DownloadHandler,
     content_type: Option<&str>,
+    origin: &str,
     dedup: &mut dedup::Dedup,
     links: &mut links::Links,
     summary: &mut Summary,
@@ -921,7 +1147,12 @@ fn finish_success(
     let Some(item) = handler.item.take() else {
         return;
     };
-    let target = item.target.clone().expect("queued items have a target");
+    let Some(mut target) = item.target.clone() else {
+        let _ = fs::remove_file(&handler.part_path);
+        finish_bar(&handler.pb, "Failed: no file name");
+        summary.failed.push((item.label(), "no file name could be worked out".to_string()));
+        return;
+    };
 
     let fail = |handler: &mut DownloadHandler, summary: &mut Summary, problem: String| {
         let _ = fs::remove_file(&handler.part_path);
@@ -938,22 +1169,59 @@ fn finish_success(
 
     // A login or error page served with HTTP 200 must not be saved as the document
     // (and then remembered as downloaded).
-    if let Some(problem) =
-        bad_response(&handler.part_path, item.download_link.as_deref(), content_type)
-    {
+    let external = !same_origin(&item.url, origin);
+    if let Some(problem) = bad_response(&handler.part_path, item.download_link.as_deref(), content_type) {
+        if external {
+            // A link to a web page elsewhere (a video, a shared folder): nothing to
+            // download, but worth knowing about.
+            let _ = fs::remove_file(&handler.part_path);
+            let reason = format!("this link opens a web page, not a file; open it in a browser: {}", item.url);
+            finish_bar(&handler.pb, format!("Not a file: {reason}"));
+            summary.unavailable.push((item.label(), reason));
+            return;
+        }
         return fail(handler, summary, problem);
     }
     if handler.downloaded_size == 0 {
-        summary
-            .warnings
-            .push(format!("{} is an empty file on the CMS", item.label()));
+        // Not saved, so it is tried again next run (the professor may fix it).
+        let _ = fs::remove_file(&handler.part_path);
+        let reason = "the file on the CMS is empty".to_string();
+        finish_bar(&handler.pb, format!("Not available: {reason}"));
+        summary.unavailable.push((item.label(), reason));
+        return;
     }
 
+    // A download script ("download.aspx?id=5") or a link without an extension: name
+    // the file after what the server says it is.
+    if link_extension(&item.url).is_none_or(|e| is_script_extension(&e))
+        && let Some(ext) = served_extension(handler.content_disposition.as_deref(), content_type)
+    {
+        let stem = match link_extension(&item.url) {
+            Some(script) => target
+                .file_name()
+                .map(|n| n.to_string_lossy().trim_end_matches(&format!(".{script}")).to_string())
+                .unwrap_or_default(),
+            None => target.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        };
+        let renamed = target.with_file_name(format!("{stem}.{ext}"));
+        if !renamed.exists() {
+            target = renamed;
+        }
+    }
+
+    // Free when the run was planned; never replace a file that appeared since.
+    if target.exists() {
+        return fail(
+            handler,
+            summary,
+            format!("a file named {} appeared during the run; run again", target.display()),
+        );
+    }
     if let Err(e) = rename_with_retry(&handler.part_path, &target) {
         return fail(handler, summary, format!("could not save file: {e}"));
     }
 
-    links.set(&target, &item.link);
+    links.set_in(&target, &item.link, Some(&course_key(&item.course)));
     if let Err(e) = links.save_if_due() {
         summary.warnings.push(format!("could not save the link list: {e}"));
     }
@@ -1004,15 +1272,15 @@ fn bad_response(part: &Path, link: Option<&str>, content_type: Option<&str>) -> 
         Ok(n) => n,
         Err(e) => return Some(format!("could not read download: {e}")),
     };
-    let ext = link.and_then(link_extension);
-    let expects_html = ext
-        .as_deref()
-        .is_some_and(|e| matches!(e, "htm" | "html" | "aspx" | "asp" | "php"));
+    // Only a link to an actual .htm/.html file may give a web page. A download
+    // script ("download.aspx?id=5") gives one when the login expired.
+    let expects_html = link
+        .and_then(link_extension)
+        .is_some_and(|e| matches!(e.as_str(), "htm" | "html"));
     let page_message = "the CMS sent a web page instead of the file (expired login?)";
     let says_html = content_type
         .is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("text/html"));
-    // A document link (".pdf", ".pptx", ...) answered with an HTML page.
-    if says_html && ext.is_some() && !expects_html {
+    if says_html && !expects_html {
         return Some(page_message.to_string());
     }
     if n == 0 {
@@ -1034,6 +1302,67 @@ fn bad_response(part: &Path, link: Option<&str>, content_type: Option<&str>) -> 
         return Some(page_message.to_string());
     }
     None
+}
+
+/// Server-side scripts: their extension says nothing about the file they send.
+fn is_script_extension(ext: &str) -> bool {
+    matches!(ext, "aspx" | "asp" | "ashx" | "axd" | "php" | "jsp" | "cgi" | "pl" | "py")
+}
+
+/// The extension of a downloaded file according to the server: the file name in
+/// `Content-Disposition`, else the content type.
+fn served_extension(disposition: Option<&str>, content_type: Option<&str>) -> Option<String> {
+    if let Some(d) = disposition {
+        let lower = d.to_ascii_lowercase();
+        if let Some(i) = lower.find("filename") {
+            let name = d[i..]
+                .split_once('=')
+                .map(|(_, v)| v.split(';').next().unwrap_or(v))
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches("UTF-8''")
+                .trim_start_matches("utf-8''")
+                .trim_matches('"');
+            if let Some(ext) = link_extension(name).filter(|e| !is_script_extension(e)) {
+                return Some(ext);
+            }
+        }
+    }
+    let t = content_type?.split(';').next()?.trim().to_ascii_lowercase();
+    let ext = match t.as_str() {
+        "application/pdf" => "pdf",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.ms-powerpoint" => "ppt",
+        "application/msword" => "doc",
+        "application/vnd.ms-excel" => "xls",
+        "application/zip" | "application/x-zip-compressed" => "zip",
+        "application/x-rar-compressed" | "application/vnd.rar" => "rar",
+        "text/plain" => "txt",
+        "text/csv" => "csv",
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "video/mp4" => "mp4",
+        "audio/mpeg" => "mp3",
+        _ => return None,
+    };
+    Some(ext.to_string())
+}
+
+/// Links to video sites are listed in `Videos.txt`, not downloaded.
+fn is_video_site(url: &str) -> bool {
+    let host = url
+        .split_once("://")
+        .map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""))
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let host = host.split(':').next().unwrap_or("");
+    ["youtube.com", "youtu.be", "vimeo.com", "youtube-nocookie.com"]
+        .iter()
+        .any(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
 /// Antivirus and sync tools briefly lock new files on Windows; try a few times.
@@ -1061,16 +1390,25 @@ fn rename_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
 /// files. Keep the returned file alive; the lock is released when it is dropped or
 /// the program ends, even after a crash.
 pub fn lock_save_folder(save_path: &Path) -> Result<File, error::Error> {
-    fs::create_dir_all(save_path)?;
+    if save_path.exists() && !save_path.is_dir() {
+        return Err(error::Error::NotAFolder(save_path.to_path_buf()));
+    }
+    let at = |what, path: &Path| {
+        let path = path.to_path_buf();
+        move |source| error::Error::At { what, path, source }
+    };
+    fs::create_dir_all(save_path).map_err(at("could not create the save folder", save_path))?;
+    let lock_path = save_path.join(LOCK_FILE);
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(save_path.join(LOCK_FILE))?;
+        .open(&lock_path)
+        .map_err(at("could not open", &lock_path))?;
     match lock.try_lock() {
         Ok(()) => Ok(lock),
         Err(fs::TryLockError::WouldBlock) => Err(error::Error::Locked(save_path.to_path_buf())),
-        Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        Err(fs::TryLockError::Error(e)) => Err(at("could not lock", &lock_path)(e)),
     }
 }
 
@@ -1105,14 +1443,25 @@ fn download_from(
     let plan = plan_downloads(content, &save_path, origin, &dedup, &mut links);
     summary.up_to_date = plan.up_to_date;
     summary.duplicates = plan.duplicates;
+    if plan.long_paths > 0 {
+        summary.warnings.push(format!(
+            "{} file path(s) are close to or over Windows' 260-character limit, so some \
+             programs may not open them; a shorter save folder (e.g. C:\\CMS) avoids this",
+            plan.long_paths
+        ));
+    }
 
     execute_moves(&plan.moves, &save_path, &mut links, &mut dedup, &mut summary);
     // Forget files that are gone (deleted, or a skipped duplicate whose kept copy is
     // gone), so they are downloaded again.
     links.retain(|p| p.exists() || dedup.is_skipped(p));
-    links.save()?;
-
-    write_descriptions(&plan.descriptions, &mut summary);
+    write_descriptions(&plan.descriptions, &mut links, &mut summary);
+    let state = save_path.join(links::STATE_FILE);
+    links.save().map_err(|source| error::Error::At {
+        what: "could not save",
+        path: state.clone(),
+        source,
+    })?;
     match write_video_lists(&plan.videos) {
         Ok((listed, _)) => summary.videos_listed = listed,
         Err(e) => summary.warnings.push(format!("could not write video lists: {e}")),
@@ -1126,7 +1475,11 @@ fn download_from(
     .progress_chars("█░ ");
 
     let mut multi = Multi::new();
-    let max_concurrency = options.max_concurrency.unwrap_or(DEFAULT_MAX_CONCURRENCY).max(1);
+    // Each connection logs in separately; more than a handful only strains the CMS.
+    let max_concurrency = options
+        .max_concurrency
+        .unwrap_or(DEFAULT_MAX_CONCURRENCY)
+        .clamp(1, MAX_CONCURRENCY);
     let mut handles: HashMap<usize, Easy2Handle<DownloadHandler>> = HashMap::new();
     let mut next_token = 0;
     let mut refused_in_a_row = 0;
@@ -1178,20 +1531,29 @@ fn download_from(
             let Some(handle) = handles.remove(&token) else {
                 continue;
             };
+            let label = handle.get_ref().item.as_ref().map(DownloadableItem::label);
+            let part = handle.get_ref().part_path.clone();
             let mut easy = match multi.remove2(handle) {
                 Ok(easy) => easy,
                 Err(e) => {
+                    // The item went with the handle: report it rather than lose it.
+                    let _ = fs::remove_file(&part);
+                    if let Some(label) = label {
+                        summary.failed.push((label, format!("download engine error: {e}")));
+                    }
                     engine_error = Some(e.to_string());
                     break 'run;
                 }
             };
             let status = easy.response_code().unwrap_or(0);
             let content_type = easy.content_type().ok().flatten().map(str::to_string);
+            let final_url = easy.effective_url().ok().flatten().map(str::to_string);
             let handler = easy.get_mut();
 
-            if curl_error.is_none() && (200..300).contains(&status) {
+            // Only a complete answer (200) is a file; 204/206 are not.
+            if curl_error.is_none() && status == 200 {
                 refused_in_a_row = 0;
-                finish_success(handler, content_type.as_deref(), &mut dedup, &mut links, &mut summary);
+                finish_success(handler, content_type.as_deref(), origin, &mut dedup, &mut links, &mut summary);
                 continue;
             }
 
@@ -1210,8 +1572,13 @@ fn download_from(
                 .unwrap_or_else(|| describe_status(status));
 
             // One refused file can be a permissions problem on that file; several in a
-            // row mean the login stopped working.
-            if status == 401 {
+            // row mean the login stopped working. Only refusals by the CMS, of a request
+            // that carried the login, count (Google Drive answering 401 says nothing
+            // about your CMS login).
+            let cms_refused = status == 401
+                && handler.sent_login
+                && final_url.as_deref().is_none_or(|u| same_origin(u, origin));
+            if cms_refused {
                 refused_in_a_row += 1;
                 if refused_in_a_row >= MAX_401_IN_A_ROW {
                     summary.login_rejected = true;
@@ -1225,7 +1592,12 @@ fn download_from(
                 summary.retries += 1;
                 finish_bar(&handler.pb, format!("{reason}; will retry"));
                 item.attempts += 1;
-                item.retry_at = Some(Instant::now() + RETRY_BACKOFF * item.attempts);
+                // A busy server may say when to come back (capped at a minute).
+                let asked = handler
+                    .retry_after
+                    .map(|s| Duration::from_secs(s.min(60)))
+                    .unwrap_or_default();
+                item.retry_at = Some(Instant::now() + (RETRY_BACKOFF * item.attempts).max(asked));
                 queue.push_back(item);
             } else if is_permanent(status, too_big) {
                 finish_bar(&handler.pb, format!("Not available: {reason}"));

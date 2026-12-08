@@ -1,16 +1,16 @@
-pub mod client;
+mod client;
 use client::AuthenticatedClient;
 
-pub mod parser;
+mod parser;
 use parser::{Content, Course, CoursesParser, Parsable};
 
-pub mod downloader;
+mod downloader;
 use downloader::Download;
 
-pub mod utils;
+mod utils;
 use utils::CourseFilter;
 
-pub mod config;
+mod config;
 use config::{CliOverrides, Config};
 
 use clap::Parser;
@@ -30,6 +30,36 @@ use std::{
 #[path = "tests.rs"]
 mod tests;
 
+/// `eprintln!`, without colour codes when stderr is not a terminal (log files).
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        let text = format!($($arg)*);
+        if std::io::stderr().is_terminal() {
+            eprintln!("{text}");
+        } else {
+            eprintln!("{}", strip_colours(&text));
+        }
+    }};
+}
+
+fn strip_colours(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '' {
+            // Skip "[...m".
+            for c in chars.by_ref() {
+                if c == 'm' {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 pub const DEFAULT_MAX_CONCURRENCY: usize = 3;
 
 /// CLI app to download & sync content from GIU CMS.
@@ -46,8 +76,8 @@ struct Args {
     #[arg(short, long)]
     username: Option<String>,
 
-    /// Your GIU account password.
-    #[arg(short, long)]
+    /// Your GIU account password (one starting with '-' works too: -p -abc).
+    #[arg(short, long, allow_hyphen_values = true)]
     password: Option<String>,
 
     /// Use this config file instead of ./config.toml.
@@ -87,7 +117,7 @@ fn main() -> ExitCode {
         Ok(Outcome::Complete) => ExitCode::SUCCESS,
         Ok(Outcome::SomeFailed) => ExitCode::from(2),
         Err(e) => {
-            eprintln!("\x1b[1;31mError:\x1b[0m {e}");
+            say!("\x1b[1;31mError:\x1b[0m {e}");
             ExitCode::from(1)
         }
     }
@@ -95,52 +125,52 @@ fn main() -> ExitCode {
 
 fn print_summary(s: &downloader::Summary) {
     eprintln!();
-    eprintln!("\x1b[1mSummary\x1b[0m");
-    eprintln!("  Downloaded:          {}", s.downloaded);
+    say!("\x1b[1mSummary\x1b[0m");
+    say!("  Downloaded:          {}", s.downloaded);
     if s.updated > 0 {
-        eprintln!("  New versions:        {}", s.updated);
+        say!("  New versions:        {}", s.updated);
     }
-    eprintln!("  Already up to date:  {}", s.up_to_date);
+    say!("  Already up to date:  {}", s.up_to_date);
     if s.moved > 0 {
-        eprintln!("  Moved to new folder: {}", s.moved);
+        say!("  Moved to new folder: {}", s.moved);
     }
     if s.duplicates > 0 {
-        eprintln!("  Duplicates skipped:  {}", s.duplicates);
+        say!("  Duplicates skipped:  {}", s.duplicates);
     }
     if s.descriptions > 0 {
-        eprintln!("  Text notes saved:    {}", s.descriptions);
+        say!("  Text notes saved:    {}", s.descriptions);
     }
     if s.videos_listed > 0 {
-        eprintln!("  Videos listed:       {} (links in each course's Videos.txt)", s.videos_listed);
+        say!("  Videos listed:       {} (links in each course's Videos.txt)", s.videos_listed);
     }
     if s.retries > 0 {
-        eprintln!("  Retries:             {}", s.retries);
+        say!("  Retries:             {}", s.retries);
     }
     if s.failed.is_empty() {
-        eprintln!("  Failed:              0");
+        say!("  Failed:              0");
     } else {
-        eprintln!("  \x1b[1;31mFailed:              {}\x1b[0m", s.failed.len());
+        say!("  \x1b[1;31mFailed:              {}\x1b[0m", s.failed.len());
         for (file, reason) in &s.failed {
-            eprintln!("    - {file}: {reason}");
+            say!("    - {file}: {reason}");
         }
     }
     if !s.unavailable.is_empty() {
-        eprintln!(
-            "  \x1b[1;33mNot available:       {}\x1b[0m (removed from the CMS or over max_file_size; not retried this run)",
+        say!(
+            "  \x1b[1;33mNot available:       {}\x1b[0m (not counted as failures; checked again next run)",
             s.unavailable.len()
         );
         for (file, reason) in &s.unavailable {
-            eprintln!("    - {file}: {reason}");
+            say!("    - {file}: {reason}");
         }
     }
     if !s.warnings.is_empty() {
-        eprintln!("  \x1b[1;33mWarnings:\x1b[0m");
+        say!("  \x1b[1;33mWarnings:\x1b[0m");
         for w in &s.warnings {
-            eprintln!("    - {w}");
+            say!("    - {w}");
         }
     }
     if s.login_rejected {
-        eprintln!(
+        say!(
             "\n  The CMS stopped accepting your login during the run. Check your username and \
              password in config.toml (or pass -u/-p), then run again."
         );
@@ -156,11 +186,11 @@ fn spinner(message: impl Into<String>) -> Result<ProgressBar, Box<dyn Error>> {
     Ok(bar)
 }
 
-/// Lets the student choose courses. `None` means "all of them"; an empty list means
-/// they confirmed without selecting anything.
+/// Lets the student choose courses. `None` means they cancelled (Esc or q); an
+/// empty list means they confirmed without selecting anything.
 fn pick_courses(courses: &[Course]) -> Result<Option<Vec<Course>>, Box<dyn Error>> {
     let selection = MultiSelect::with_theme(&ColorfulTheme::default())
-        .with_prompt("Select courses with Space, confirm with Enter (Esc downloads all)")
+        .with_prompt("Select courses with Space (a = all), confirm with Enter, Esc or q cancels")
         .items(courses)
         .interact_opt()?;
 
@@ -201,9 +231,21 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
 
     let config = Config::resolve(overrides)?;
 
-    // Taken before logging in, so a second run started by mistake stops at once.
+    let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    if args.pick && !interactive {
+        return Err("--pick needs an interactive terminal; use --courses=ID,... instead".into());
+    }
+
+    // Taken before logging in when the folder exists, so a second run started by
+    // mistake stops at once. A folder that doesn't exist yet can't be in use; it is
+    // only created once the login works, so a mistyped path leaves nothing behind.
     // Held until the end of the run.
-    let _lock = downloader::lock_save_folder(&config.download_options.save_path)?;
+    let save_path = config.download_options.save_path.clone();
+    let mut lock = if save_path.exists() {
+        Some(downloader::lock_save_folder(&save_path)?)
+    } else {
+        None
+    };
 
     let bar = spinner("Logging in to the CMS...")?;
     let mut client = AuthenticatedClient::new();
@@ -224,15 +266,20 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
     ));
     eprintln!();
 
+    if lock.is_none() {
+        lock = Some(downloader::lock_save_folder(&save_path)?);
+    }
+    let _lock = lock;
+
     // Only now is the login known to be right, so only now is it remembered.
     match config.save_if_changed() {
-        Ok(true) => eprintln!("Settings saved to {}.\n", config.path.display()),
+        Ok(true) => say!("Settings saved to {}.\n", config.path.display()),
         Ok(false) => {}
-        Err(e) => eprintln!("\x1b[1;33mWarning:\x1b[0m could not save your settings: {e}\n"),
+        Err(e) => say!("\x1b[1;33mWarning:\x1b[0m could not save your settings: {e}\n"),
     }
 
     if fetched_courses.is_empty() {
-        eprintln!(
+        say!(
             "Your CMS account has no courses listed right now (they appear once you are \
              enrolled). Nothing to download."
         );
@@ -244,21 +291,22 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
         courses = courses
             .find_by_ids(&ids)
             .map_err(|missing| unknown_course_ids(&missing, &courses))?;
-        eprintln!("Downloading {} selected course(s).\n", courses.len());
+        say!("Downloading {} selected course(s).\n", courses.len());
     } else if args.pick || config.general_options.interactive_filtering {
-        if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
+        if interactive {
             match pick_courses(&courses)? {
                 Some(picked) if picked.is_empty() => {
-                    eprintln!("No course selected (use Space to select, Enter to confirm). Nothing to download.");
+                    say!("No course selected (use Space to select, Enter to confirm). Nothing to download.");
                     return Ok(Outcome::Complete);
                 }
                 Some(picked) => courses = picked,
-                None => {}
+                None => {
+                    say!("Cancelled. Nothing downloaded.");
+                    return Ok(Outcome::Complete);
+                }
             }
-        } else if args.pick {
-            return Err("--pick needs an interactive terminal; use --courses=ID,... instead".into());
         } else {
-            eprintln!("Not running in a terminal: downloading all courses.\n");
+            say!("Not running in a terminal: downloading all courses.\n");
         }
     }
 
@@ -295,7 +343,7 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
         course_content.insert(course, page.items);
     }
 
-    eprintln!("\x1b[1mFound {total_count} item(s) in total.\x1b[0m");
+    say!("\x1b[1mFound {total_count} item(s) in total.\x1b[0m");
 
     let mut summary = course_content.download(config.download_options, &config.credentials)?;
     summary.failed.extend(failed_courses);
@@ -306,7 +354,7 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
     if summary.failed.is_empty() {
         Ok(Outcome::Complete)
     } else {
-        eprintln!(
+        say!(
             "{} item(s) failed; run cms_dl again to retry them.",
             summary.failed.len()
         );

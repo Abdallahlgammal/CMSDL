@@ -1,3 +1,14 @@
 /target
 Download/
 config.toml
+# Temporary copies written while saving the config (they hold the password).
+.config.toml.tmp-*
+.*.tmp-*
+# Pages saved with CMSDL_DUMP_DIR contain your name and course data.
+cms_dump/
+# In case the save folder is inside the repository.
+*.cmsdl-part
+*.part
+.cmsdl*
+# Local Claude Code settings.
+.claude/

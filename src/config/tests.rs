@@ -527,3 +527,44 @@ fn parse_error_mentions_path_and_hint() {
     assert!(msg.contains(&path.display().to_string()), "{msg}");
     assert!(msg.contains("delete it to set up again"), "{msg}");
 }
+
+#[test]
+fn a_broken_password_line_is_reported_without_the_password() {
+    for broken in [
+        "[credentials]\nusername = \"alice\"\npassword = Secr3tPassw0rd\n",
+        "[credentials]\nusername = \"alice\"\npassword = \"Secr3tPassw0rd\n",
+    ] {
+        let (_dir, path) = setup(Some(broken));
+        let err = resolve_with(&non_interactive(), overrides(&path)).unwrap_err();
+        let msg = err.to_string();
+        assert!(!msg.contains("Secr3t"), "password leaked: {msg}");
+        assert!(msg.contains("line 3"), "{msg}");
+        assert!(matches!(err, Error::Parse { .. }));
+    }
+    // Other mistakes still say where they are.
+    let (_dir, path) = setup(Some("[download_options]\nmax_concurrency = \"three\"\n"));
+    let msg = resolve_with(&non_interactive(), overrides(&path)).unwrap_err().to_string();
+    assert!(msg.contains("line 2"), "{msg}");
+}
+
+#[test]
+fn credentials_debug_output_hides_the_password() {
+    let c = Credentials { username: "alice".into(), password: "alicepassword".into() };
+    let shown = format!("{c:?}");
+    assert!(shown.contains("alice") && !shown.contains("alicepassword"), "{shown}");
+}
+
+#[test]
+fn byte_order_mark_and_windows_line_endings_are_kept() {
+    let original = FULL.replace('\n', "\r\n");
+    let (_dir, path) = setup(Some(&format!("\u{feff}{original}")));
+    let mut o = overrides(&path);
+    o.password = Some("newpassword1".into());
+    let config = resolve_with(&non_interactive(), o).unwrap();
+    assert!(config.save_if_changed().unwrap());
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.starts_with('\u{feff}'));
+    assert!(!written.replace("\r\n", "").contains('\n'), "all line endings stay CRLF");
+    assert!(written.contains("password = \"newpassword1\""));
+    assert!(written.contains("# My CMS settings"));
+}

@@ -5,13 +5,19 @@ pub mod content;
 pub mod course;
 pub mod error;
 
-pub use content::{ContentPage, parse_content};
-pub use course::parse_courses;
+#[cfg(test)]
+pub(crate) use content::parse_content;
+#[cfg(test)]
+pub(crate) use course::parse_courses;
 
 /// Collapses every run of whitespace (including tabs, newlines and non-breaking
-/// spaces) into a single space and trims both ends.
+/// spaces) into a single space and trims both ends. Invisible characters
+/// (zero-width spaces, joiners, byte-order marks) are dropped.
 fn collapse_ws(s: &str) -> String {
-    s.split(|c: char| c.is_whitespace() || c == '\u{a0}')
+    s.chars()
+        .filter(|c| !matches!(c, '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}'))
+        .collect::<String>()
+        .split(|c: char| c.is_whitespace() || c == '\u{a0}')
         .filter(|w| !w.is_empty())
         .collect::<Vec<&str>>()
         .join(" ")
