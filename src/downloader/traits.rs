@@ -11,13 +11,15 @@ pub(crate) struct DownloadHandler {
     pub(crate) file: Option<File>,
     pub(crate) part_path: PathBuf,
     pub(crate) pb: ProgressBar,
+    /// The "unknown size" note has been shown.
+    pub(crate) size_unknown_shown: bool,
 
     /// Set when we aborted the transfer on purpose (size limit, disk error); such
     /// failures are not retried.
     pub(crate) error_msg: Option<String>,
 
     /// The queue item being downloaded, handed back for a retry or the summary.
-    pub(crate) item: DownloadableItem,
+    pub(crate) item: Option<DownloadableItem>,
 }
 
 pub(crate) struct DownloadableItem {
@@ -34,10 +36,10 @@ pub(crate) struct DownloadableItem {
     pub(crate) course_dir: PathBuf,
     /// Position in the sorted queue; among identical files the lowest one is kept.
     pub(crate) order: usize,
-
-    /// Path whose recorded CMS link is updated once this download succeeds. For a
-    /// new version of a file this is the original file's path, not `target`.
-    pub(crate) link_key: Option<PathBuf>,
+    /// The absolute URL to download.
+    pub(crate) url: String,
+    /// What identifies this upload (see `link_id`).
+    pub(crate) link: String,
     /// This is a newer version of a file that was downloaded before.
     pub(crate) is_update: bool,
 
@@ -52,11 +54,21 @@ pub struct Summary {
     pub updated: usize,
     pub duplicates: usize,
     pub up_to_date: usize,
+    /// Files found under an old folder or name and moved to where they belong now.
+    pub moved: usize,
     pub descriptions: usize,
     pub videos_listed: usize,
     pub retries: usize,
-    /// (file, reason)
+    /// (file, reason): failures worth another run.
     pub failed: Vec<(String, String)>,
+    /// (file, reason): files that can't be downloaded however often you retry
+    /// (removed from the CMS, over the size limit). They don't count as failures.
+    pub unavailable: Vec<(String, String)>,
+    /// Problems that did not stop the run.
+    pub warnings: Vec<String>,
+    /// The CMS stopped accepting the login part-way through; remaining files were
+    /// not tried.
+    pub login_rejected: bool,
 }
 
 pub trait Download<'a> {

@@ -2,7 +2,9 @@ use super::*;
 
 #[test]
 fn test_is_valid_path() {
-    assert!(utils::is_valid_path(r"C:\Users\Abdallah ElGammal\Downloads\Content"))
+    assert!(utils::is_valid_path("Downloads/CMS"));
+    assert!(utils::is_valid_path(&std::env::temp_dir().to_string_lossy()));
+    assert!(!utils::is_valid_path("bad\0path"));
 }
 
 fn course(id: i32) -> Course {

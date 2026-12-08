@@ -2,11 +2,13 @@
 //!
 //! After each download the file is compared with the other files of the same course
 //! that have the same size; if one is byte-for-byte identical, only one copy is kept.
-//! Skipped paths are recorded in a list in the save folder so later runs don't
-//! download them again.
+//! A file that was already there (downloaded earlier, or put there by you) always
+//! wins, so only the fresh download is ever removed. Skipped paths are recorded, with the file that was kept, in a list
+//! in the save folder so later runs don't download them again. If the kept file is
+//! deleted, the skipped one is downloaded again on the next run.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -23,7 +25,9 @@ struct Known {
 
 pub(crate) struct Dedup {
     save_path: PathBuf,
-    skipped: HashSet<String>,
+    /// lowercased skipped path -> (skipped path, kept path), both relative with `/`.
+    /// The kept path is empty for entries written by older versions.
+    skipped: BTreeMap<String, (String, String)>,
     /// course folder -> file size -> files of that size
     by_size: HashMap<PathBuf, HashMap<u64, Vec<Known>>>,
 }
@@ -37,34 +41,64 @@ pub(crate) enum Outcome {
 }
 
 impl Dedup {
-    pub(crate) fn load(save_path: &Path) -> Self {
-        let skipped = fs::read_to_string(save_path.join(MANIFEST))
-            .map(|s| {
-                s.lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(String::from)
-                    .collect()
-            })
-            .unwrap_or_default();
+    /// Fails if the list exists but can't be read, so it is never overwritten with an
+    /// empty one (e.g. while a sync tool or antivirus holds it).
+    pub(crate) fn load(save_path: &Path) -> io::Result<Self> {
+        let mut skipped = BTreeMap::new();
+        let file = save_path.join(MANIFEST);
+        let text = match fs::read(&file) {
+            Ok(raw) => Some(String::from_utf8_lossy(&raw).into_owned()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => {
+                return Err(io::Error::new(
+                    e.kind(),
+                    format!("could not read {}: {e}", file.display()),
+                ));
+            }
+        };
+        if let Some(text) = text {
+            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+            for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                let (skip, kept) = line.split_once('\t').unwrap_or((line, ""));
+                let skip = skip.trim().replace('\\', "/");
+                skipped.insert(skip.to_lowercase(), (skip, kept.trim().replace('\\', "/")));
+            }
+        }
 
-        Self {
+        Ok(Self {
             save_path: save_path.to_path_buf(),
             skipped,
             by_size: HashMap::new(),
-        }
+        })
     }
 
-    fn key(&self, path: &Path) -> String {
+    fn rel(&self, path: &Path) -> String {
         path.strip_prefix(&self.save_path)
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/")
     }
 
-    /// Was this target skipped as a duplicate on an earlier run?
+    /// Was this target skipped as a duplicate of a file that is still there?
     pub(crate) fn is_skipped(&self, target: &Path) -> bool {
-        self.skipped.contains(&self.key(target))
+        match self.skipped.get(&self.rel(target).to_lowercase()) {
+            None => false,
+            Some((_, kept)) if kept.is_empty() => true,
+            Some((_, kept)) => self.save_path.join(kept).exists(),
+        }
+    }
+
+    /// Keeps the list pointing at a kept file that was moved.
+    pub(crate) fn moved(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        let (from, to) = (self.rel(from).to_lowercase(), self.rel(to));
+        let mut changed = false;
+        for (_, kept) in self.skipped.values_mut() {
+            if kept.to_lowercase() == from {
+                *kept = to.clone();
+                changed = true;
+            }
+        }
+        if changed { self.save() } else { Ok(()) }
     }
 
     /// Checks a freshly downloaded file against the other files of its course.
@@ -80,14 +114,14 @@ impl Dedup {
 
         let mut duplicate = None;
         for (i, known) in same_size.iter().enumerate() {
-            if known.path != new && known.path.exists() && same_contents(&known.path, new)? {
+            if !same_file(&known.path, new) && known.path.exists() && same_contents(&known.path, new)? {
                 duplicate = Some(i);
                 break;
             }
         }
 
         let Some(i) = duplicate else {
-            if !same_size.iter().any(|k| k.path == new) {
+            if !same_size.iter().any(|k| same_file(&k.path, new)) {
                 same_size.push(Known {
                     path: new.to_path_buf(),
                     order: Some(order),
@@ -106,28 +140,51 @@ impl Dedup {
                 },
             );
             fs::remove_file(&loser.path)?;
-            self.record(&loser.path)?;
+            self.record(&loser.path, new)?;
             Ok(Outcome::Replaced(loser.path))
         } else {
             let kept = same_size[i].path.clone();
             fs::remove_file(new)?;
-            self.record(new)?;
+            self.record(new, &kept)?;
             Ok(Outcome::DuplicateOf(kept))
         }
     }
 
-    fn record(&mut self, skipped: &Path) -> io::Result<()> {
-        if self.skipped.insert(self.key(skipped)) {
-            let mut list: Vec<&String> = self.skipped.iter().collect();
-            list.sort();
-            let body: String = list.into_iter().map(|l| format!("{l}\n")).collect();
-            super::links::write_atomic(&self.save_path.join(MANIFEST), body.as_bytes())?;
+    fn record(&mut self, skipped: &Path, kept: &Path) -> io::Result<()> {
+        let (skipped, kept) = (self.rel(skipped), self.rel(kept));
+        if skipped.eq_ignore_ascii_case(&kept) {
+            return Ok(());
         }
-        Ok(())
+        // Files that were skipped in favour of the one now removed follow the new one.
+        let removed = skipped.to_lowercase();
+        for (_, k) in self.skipped.values_mut() {
+            if k.to_lowercase() == removed {
+                *k = kept.clone();
+            }
+        }
+        self.skipped.insert(skipped.to_lowercase(), (skipped, kept));
+        self.save()
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let body: String = self
+            .skipped
+            .values()
+            .map(|(skip, kept)| format!("{skip}\t{kept}\n"))
+            .collect();
+        super::links::write_atomic(&self.save_path.join(MANIFEST), body.as_bytes())
     }
 }
 
-/// Sizes of every finished file already in a course folder (metadata only).
+/// The same file? Windows and macOS ignore case, and a folder on disk may differ in
+/// case from the computed one ("lectures" vs "Lectures").
+fn same_file(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+    a == b || key(a) == key(b)
+}
+
+/// Sizes of every file already in a course folder (metadata only), leaving out the
+/// tool's own files.
 fn index_dir(dir: &Path, exclude: &Path) -> HashMap<u64, Vec<Known>> {
     let mut index: HashMap<u64, Vec<Known>> = HashMap::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -143,13 +200,19 @@ fn index_dir(dir: &Path, exclude: &Path) -> HashMap<u64, Vec<Known>> {
             };
             if meta.is_dir() {
                 stack.push(path);
-            } else if path != exclude && path.extension().is_none_or(|e| e != "part") {
+            } else if !same_file(&path, exclude) && !is_tool_file(&path) {
                 index.entry(meta.len()).or_default().push(Known { path, order: None });
             }
         }
     }
 
     index
+}
+
+/// `.part` downloads, `Videos.txt` and hidden state files are never duplicates.
+fn is_tool_file(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.starts_with('.') || name.ends_with(".part") || name == super::sorting::VIDEOS_FILE
 }
 
 fn same_contents(a: &Path, b: &Path) -> io::Result<bool> {
@@ -184,8 +247,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cmsdl-dedup-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
+        let d = crate::downloader::test_dir(&format!("dedup-{name}"));
         fs::create_dir_all(d.join("C/Lectures")).unwrap();
         fs::create_dir_all(d.join("C/Books")).unwrap();
         d
@@ -198,7 +260,7 @@ mod tests {
         let a = course.join("Books/Transitions - Book Chapter.pdf");
         let b = course.join("Lectures/Using Transitions.pdf");
         let c = course.join("Lectures/Different.pdf");
-        let mut d = Dedup::load(&root);
+        let mut d = Dedup::load(&root).unwrap();
         // b (queue position 5) finishes before a (queue position 2).
         fs::write(&b, b"same bytes").unwrap();
         assert!(matches!(d.check(&course, &b, 5).unwrap(), Outcome::Kept));
@@ -208,9 +270,13 @@ mod tests {
         assert!(matches!(d.check(&course, &a, 2).unwrap(), Outcome::Replaced(p) if p == b));
 
         assert!(a.exists() && !b.exists() && c.exists());
-        let again = Dedup::load(&root);
+        let again = Dedup::load(&root).unwrap();
         assert!(again.is_skipped(&b));
         assert!(!again.is_skipped(&a));
+
+        // When the kept copy is deleted, the skipped one is wanted again.
+        fs::remove_file(&a).unwrap();
+        assert!(!Dedup::load(&root).unwrap().is_skipped(&b));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -222,12 +288,55 @@ mod tests {
         let new = course.join("Lectures/Notes (2).pdf");
         fs::write(&old, b"xyz").unwrap();
 
-        let mut d = Dedup::load(&root);
+        let mut d = Dedup::load(&root).unwrap();
         fs::write(&new, b"xyz").unwrap();
         assert!(matches!(d.check(&course, &new, 0).unwrap(), Outcome::DuplicateOf(p) if p == old));
         assert!(old.exists() && !new.exists());
-        assert!(Dedup::load(&root).is_skipped(&new));
+        assert!(Dedup::load(&root).unwrap().is_skipped(&new));
+
+        // A move of the kept file is followed.
+        let moved = course.join("Books/Notes.pdf");
+        fs::rename(&old, &moved).unwrap();
+        d.moved(&old, &moved).unwrap();
+        assert!(Dedup::load(&root).unwrap().is_skipped(&new));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keeps_your_own_file_and_drops_the_new_copy() {
+        let root = tmp("unmanaged");
+        let course = root.join("C");
+        let mine = course.join("Lectures/my notes.pdf");
+        let new = course.join("Lectures/Lecture 1.pdf");
+        fs::write(&mine, b"same").unwrap();
+        fs::write(&new, b"same").unwrap();
+        let mut d = Dedup::load(&root).unwrap();
+        assert!(matches!(d.check(&course, &new, 0).unwrap(), Outcome::DuplicateOf(p) if p == mine));
+        assert!(mine.exists() && !new.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_differing_in_case_is_not_a_duplicate_of_itself() {
+        let root = tmp("case");
+        let course = root.join("D");
+        // On disk the folder is "lectures"; the computed path says "Lectures".
+        fs::create_dir_all(course.join("lectures")).unwrap();
+        let new = course.join("Lectures/L1.pdf");
+        fs::write(&new, b"only copy").unwrap();
+        let mut d = Dedup::load(&root).unwrap();
+        assert!(matches!(d.check(&course, &new, 0).unwrap(), Outcome::Kept));
+        assert!(new.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refuses_to_run_on_an_unreadable_list() {
+        let root = tmp("unreadable");
+        // A folder where the list should be makes reading fail with something other
+        // than "not found".
+        fs::create_dir_all(root.join(MANIFEST)).unwrap();
+        assert!(Dedup::load(&root).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }
-

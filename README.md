@@ -8,7 +8,8 @@ A CLI application to download and sync content from GIU CMS (Course Management S
 - Support for batch downloads across multiple courses
 - Interactive course selection
 - Configurable download options
-- Secure credential management
+- Sorts files into sensible folders, even when professors mislabel them
+- Keeps your folder in sync: new versions, moved files and duplicates are handled
 
 ## Installation
 
@@ -38,7 +39,7 @@ The compiled binary will be available at `target/release/cms_dl`.
 
 ### First Run
 
-On the first run, if no configuration file exists, the application will prompt you to create one:
+On the first run, if no configuration file exists, the application asks for what it needs:
 
 ```bash
 cargo run
@@ -57,167 +58,200 @@ You'll be asked to provide:
 cms_dl [OPTIONS]
 ```
 
-#### Options:
-
 - `-u, --username <USERNAME>` - Your GIU account username
 - `-p, --password <PASSWORD>` - Your GIU account password
 - `--path <PATH>` - Where all downloaded content is saved
-- `--courses <COURSES>` - Course IDs to download (downloads all if not specified)
-  - Example: `--courses=34,2488`
+- `--config <PATH>` - Use this config file instead of `./config.toml`
+- `--courses <IDS>` - Course IDs to download (downloads all if not specified), e.g. `--courses=34,2488`
+- `--pick` - Choose the courses from a list for this run
 - `-h, --help` - Print help information
 - `-V, --version` - Print version
 
+`-u`, `-p` and `--path` are applied **on top of** your existing settings, and each can be
+given on its own (e.g. `cms_dl --path D:\CMS` only changes the save folder). Anything still
+missing is asked for. New or changed settings are written to the config file only after
+the login works, so a mistyped password is never saved. Changing the username needs the
+password too (`-u` with `-p`, or answer the prompt). A relative `--path` is resolved
+against the current folder before it is saved.
+
+When the tool isn't running in a terminal (a scheduled task, a script), it can't ask, so
+a missing username, password or save folder stops the run with an error that says which
+value to add.
+
 ### Examples
 
-#### Using Config File
 ```bash
-# Run with existing config.toml
+# Run with the existing config.toml
 cms_dl
-```
 
-#### Using Command Line Arguments
-```bash
-# Download all courses with credentials from command line
+# First run without prompts
 cms_dl -u your_username -p your_password --path ./Downloads
 
-# Download specific courses
-cms_dl -u your_username -p your_password --path ./Downloads --courses=34,2488,156
+# Download specific courses only
+cms_dl --courses=34,2488,156
 ```
 
-#### Interactive Mode
-When you don't specify courses via `--courses` and interactive_filtering is enabled, the application will present an interactive list where you can:
-- Use arrow keys to navigate
-- Press Space to select/deselect courses
-- Press ESC or 'q' to download all courses
-- Press Enter to confirm selection
+If an ID passed to `--courses` doesn't match one of your courses, the tool stops and lists
+your courses with their IDs instead of downloading everything.
+
+#### Choosing courses
+With `--pick`, or `interactive_filtering = true` in the config (and no `--courses`), a list
+of your courses is shown:
+- Arrow keys move, Space selects/deselects, Enter confirms
+- Esc downloads all courses
+- Enter with nothing selected stops without downloading (exit code 0)
+
+Each entry shows the course code, title and semester.
+
+When the tool isn't running in a terminal (e.g. a scheduled task), the list is skipped and
+all courses are downloaded.
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Everything was downloaded or already up to date (files no longer on the CMS don't count as failures), or there was nothing to download |
+| 1 | The run could not start or was stopped by an error (unknown option, bad config, login failed, another run using the same folder, ...) |
+| 2 | The run finished but some files failed; run again to retry them |
+
+`--help` and `--version` exit with 0.
 
 ## Configuration File
 
-The application uses a `config.toml` file for storing configuration. This file is created automatically on first run or when you provide credentials via command line arguments.
-
-### Location
-
-The configuration file is stored as `config.toml` in the current working directory.
+Settings are stored in `config.toml` in the current working directory (or the file given
+with `--config`). It is created after the first successful login and updated when you
+pass `-u`, `-p` or `--path`. Updates change only those values: your comments, formatting
+and any other entries are kept (unknown entries are reported as a warning, in case of a
+typo). Missing sections or entries fall back to their defaults. If the file can't be
+read, the error names the file and the problem; fix it or delete it to set up again. The
+8-character password rule applies to the password in the file and to `-p` as well.
 
 ### Configuration Entries
 
-All possible configuration file entries:
-
 ```toml
 [credentials]
-# Required: Your GIU CMS username
 username = "your_username"
-
-# Required: Your GIU CMS password
 password = "your_password"
 
 [general_options]
-# Required: Prompt user to filter specific courses
-# Type: Boolean
-# Default: false
+# Show the course list to choose from. Default: false
 interactive_filtering = false
 
 [download_options]
-# Optional: Maximum number of concurrent downloads
-# Type: Integer (usize)
-# Default: 3 (if not specified)
-# Example: max_concurrency = 5
+# Files downloaded at the same time. Default: 3
 max_concurrency = 3
 
-# Optional: Maximum file size limit in bytes
-# Type: Integer (usize)
-# Default: None (no limit)
-# Example: max_file_size = 104857600  # 100MB in bytes
-max_file_size = 104857600
+# Largest file to download, in bytes. Default: no limit.
+# Larger files are listed as "not available" in the summary.
+max_file_size = 104857600  # 100 MB
 
-# Required: Path where downloaded content will be saved
-# Type: String (must be a valid path)
-# Example: save_path = "./Downloads"
+# Where downloaded content is saved
 save_path = "/path/to/downloads"
 ```
 
-### Configuration Entry Details
+| Entry | Required | Default | Description |
+|-------|----------|---------|-------------|
+| `credentials.username` | Yes | | Your GIU CMS account username |
+| `credentials.password` | Yes | | Your GIU CMS account password (minimum 8 characters) |
+| `general_options.interactive_filtering` | No | false | Show the course list before downloading |
+| `download_options.save_path` | Yes | | Folder where all content is saved |
+| `download_options.max_concurrency` | No | 3 | Number of files downloaded at the same time |
+| `download_options.max_file_size` | No | none | Files larger than this many bytes are not downloaded |
 
-#### `[credentials]` Section
-
-| Entry | Required | Type | Description |
-|-------|----------|------|-------------|
-| `username` | Yes | String | Your GIU CMS account username |
-| `password` | Yes | String | Your GIU CMS account password (minimum 8 characters) |
-
-#### `[general_options]` Section
-
-| Entry | Required | Type | Description |
-|-------|----------|------|-------------|
-| `interactive_filtering` | Yes | Boolean | Whether to prompt user for course filtering |
-
-
-#### `[download_options]` Section
-
-| Entry | Required | Type | Default | Description |
-|-------|----------|------|---------|-------------|
-| `save_path` | Yes | String (Path) | N/A | Directory path where all downloaded content will be saved |
-| `max_concurrency` | No | Integer | 3 | Maximum number of concurrent downloads. Controls how many files are downloaded simultaneously |
-| `max_file_size` | No | Integer | None | Maximum file size in bytes. Files larger than this will be skipped (if set) |
-
-### Example Configuration Files
-
-#### Minimal Configuration
-```toml
-[credentials]
-username = "john.doe"
-password = "mySecurePassword123"
-
-[general_options]
-interactive_filtering = false
-
-[download_options]
-save_path = "./Downloads"
-```
-
-#### Full Configuration with All Options
-```toml
-[credentials]
-username = "john.doe"
-password = "mySecurePassword123"
-
-[general_options]
-interactive_filtering = false
-
-[download_options]
-max_concurrency = 5
-max_file_size = 524288000  # 500MB
-save_path = "/home/user/GIU_Downloads"
-```
-
-#### Configuration with Windows Path
-```toml
-[credentials]
-username = "john.doe"
-password = "mySecurePassword123"
-
-[general_options]
-interactive_filtering = false
-
-[download_options]
-max_concurrency = 3
-save_path = "C:\\Users\\JohnDoe\\Downloads\\GIU"
-```
+On Windows, write paths with doubled backslashes or forward slashes:
+`save_path = "C:\\Users\\JohnDoe\\Downloads\\GIU"` or `save_path = "C:/Users/JohnDoe/Downloads/GIU"`.
 
 ## How It Works
 
-1. **Authentication**: The application authenticates with GIU CMS using your credentials
-2. **Course Scraping**: Retrieves all available courses from your account
-3. **Course Selection**: Allows you to select specific courses or download all
-4. **Content Scraping**: Fetches the list of files for each selected course
-5. **Download**: Downloads all content to the specified path with concurrent downloads
+1. **Login**: signs in to GIU CMS with your credentials (the login is confirmed once the course list loads)
+2. **Courses**: reads your course list, then lets you pick courses or takes all of them
+3. **Content**: reads the list of files on each course page
+4. **Sync**: works out what is new, updated, moved or already there, then downloads only what is needed
+
+### Download layout
+Files are saved as `<save_path>/<Semester>/<CODE - Course Title>/<Category>/<Title>.<ext>`,
+e.g. `Winter 2026/CSEN303 - Software Engineering/Lectures/Lecture 5 - Database.pdf`.
+A course without a semester name goes under `Season <id>`.
+
+Professors often label CMS material inconsistently, so the category comes from the
+file's **title** whenever it is clear ("Sheet 3 Solution", "Lecture 5", "Syllabus",
+"Midterm", "Homework 2", ...) and from the CMS label otherwise. A title that starts with
+"Lecture 7", "Sheet 4", "Lab 3" etc. goes by that first word. Categories: Course Info,
+Lectures, Tutorials, Tutorial Solutions, Extra Problems, Assignments,
+Assignment Solutions, Labs, Lab Solutions, Projects, Exams, Exam Solutions, Solutions,
+Books, Examples, Forms, Guidelines, Supplementary Notes, Other. Titles in German and
+Arabic (Folien, Klausur, محاضرة, واجب, ...) are recognised too. Formula sheets go to Supplementary Notes. Rules live in
+`src/downloader/sorting.rs`.
+
+Other folders and files in a course folder:
+- `Descriptions/` - the text of CMS items (announcements, and notes attached to files),
+  rewritten when the text on the CMS changes
+- `Videos.txt` - links to the course's videos, which are not downloaded
+
+Names are made safe for Windows and kept short enough (paths stay under 240 characters)
+for Explorer and Office to open them. Items with the same name get ` (2)`, ` (3)`…
+suffixes. Downloads are written to a `.part` file first, so a failed download leaves
+nothing half-written behind; `.part` files left by a run that was killed are deleted at
+the start of the next run.
+
+A download that turns out to be a web page (for example the CMS login page served in
+place of a PDF) is rejected and reported as failed, not saved as a broken file. An empty
+file is saved but listed as a warning.
+
+Links to other sites (Google Drive, YouTube, ...) are fetched without your CMS login: your
+username and password are only ever sent to the CMS itself.
+
+### Keeping the folder in sync
+The tool remembers which CMS upload each file came from, in `.cmsdl-links.tsv` in the
+save folder. The list is saved after every file, so a run that is interrupted (closed
+window, power cut) loses nothing: files it already saved are recognised next time. If
+the list exists but can't be read, the run stops instead of starting over; damaged
+lines are skipped with a warning and the original is kept as `.cmsdl-links.tsv.bak`.
+That lets it:
+- **Save new versions**: when a professor replaces a file, the new version is saved
+  next to the old one as `<Title> (updated <upload date>).<ext>`; the old file is kept.
+- **Move instead of re-download**: when a file now belongs in another folder (the
+  sorting rules improved, or the course was renamed on the CMS), the existing file is
+  moved there and empty folders are removed. Upgrading from an older version of the
+  tool therefore just reorganises your folder. A move never overwrites a file that is
+  already there, and files only move within the same semester.
+- **Skip duplicates**: professors sometimes upload the same file twice. Each new download
+  is compared byte-for-byte with the other downloaded files of its course; identical
+  copies are removed (the one that sorts first is kept) and listed in
+  `.cmsdl-duplicates.txt`. Files you put in the folder yourself are never compared or
+  removed. If you delete the kept copy, the other one is downloaded again.
+
+If you delete a downloaded file, the next run downloads it again.
+
+**A file landed in the wrong folder?** Moving it by hand doesn't stick: the next run
+downloads it again into the folder the rules pick. Change the rules in `sorting.rs`
+instead; the next run then moves the file for you.
+
+**Starting over**: delete `.cmsdl-links.tsv` and `.cmsdl-duplicates.txt` from the save
+folder. Existing files are then taken as current, matched by name.
+
+Only one run can use a save folder at a time (`.cmsdl.lock` marks a folder in use; it is
+released automatically when the run ends, even if it crashes).
+
+### Retries and summary
+Network hiccups (dropped connections, timeouts, HTTP 408/429/5xx) are retried, up to 3
+attempts per file in total. If the CMS refuses 3 files in a row with HTTP 401, the
+login is taken to have stopped working and the remaining files are not tried; they are
+all listed as failed, nothing is dropped silently. At the end a summary shows what was
+downloaded, updated, moved, already up to date, skipped as duplicates and failed, plus
+any warnings.
+
+Files the professor removed from the CMS (HTTP 404/410) and files over `max_file_size`
+are listed separately as **not available**. They are not retried and don't make the run
+count as failed. Re-running only fetches what's missing. If the layout of a course page
+changes so that some items can't be read, the summary warns about it.
 
 ## Security Notes
 
 - The `config.toml` file contains your credentials in plain text
 - Ensure the configuration file has appropriate permissions
 - The file is included in `.gitignore` to prevent accidental commits
-- Consider using command-line arguments for CI/CD environments
+- `-p` on the command line stays in your shell history; prefer the prompt or the config file
 
 ## Troubleshooting
 
@@ -225,61 +259,39 @@ save_path = "C:\\Users\\JohnDoe\\Downloads\\GIU"
 This is normal on first run. The application will guide you through creating a new configuration.
 
 ### "Invalid path"
-Ensure the path specified in `save_path` is valid and accessible. The application validates paths during configuration.
+Ensure the path specified in `save_path` is valid and accessible.
 
-### "Password must be longer than 8 characters long"
-Passwords must be at least 8 characters. This is validated both during interactive setup and when using command-line arguments.
+### "Password must be at least 8 characters long"
+Passwords must be at least 8 characters, whether typed at the prompt, passed with `-p` or
+written in `config.toml`.
 
-### "No courses found" / files missing
+### "another cms_dl run is already downloading into ..."
+Only one run can use a save folder at a time. Wait for the other run to finish (check
+for another open terminal or a scheduled task).
+
+### Login fails
+- Verify your username and password (the CMS answers HTTP 401 when they are wrong)
+- Check your internet connection
+- Ensure you can log in to GIU CMS through a web browser
+
+### "Could not find the course list" / files missing
 GIU may have changed the CMS page layout. Save the pages the tool fetches and inspect them:
 ```powershell
 $env:CMSDL_DUMP_DIR = "cms_dump"; cms_dl
 ```
+The saved pages contain your name and course data; don't share them publicly.
 
-### Download layout
-Files are saved as `<save_path>/<Semester>/<CODE - Course Title>/<Category>/<Title>.<ext>`,
-e.g. `Winter 2026/CSEN303 - Software Engineering/Lectures/Lecture 5 - Database.pdf`.
-
-Professors often label CMS material inconsistently, so the category comes from the
-file's **title** whenever it is clear (e.g. "Sheet 3 Solution", "Lecture 5", "Syllabus",
-"Midterm"), and from the CMS label otherwise. Categories: Lectures, Tutorials,
-Tutorial Solutions, Extra Problems, Assignments, Assignment Solutions, Labs, Projects,
-Exams, Exam Solutions, Course Info, Books, Examples, Forms, Supplementary Notes, Other.
-Rules live in `src/downloader/sorting.rs`.
-
-Names are made safe for Windows, duplicates get ` (2)`, ` (3)`… suffixes, and downloads
-are written to a `.part` file first so a failed download is retried on the next run.
-Videos (VoD) are not downloaded; their links are listed in `Videos.txt` in each course folder.
-
-### Updated files
-The tool remembers which CMS upload each file came from (`.cmsdl-links.tsv` in the save
-folder). When a professor replaces a file, the new version is saved next to the old one as
-`<Title> (updated <upload date>).<ext>`; the old file is kept.
-
-### Retries and summary
-Transient failures (dropped connections, timeouts, HTTP 408/429/5xx) are retried up to
-3 times. At the end a summary shows what was downloaded, updated, already up to date,
-skipped as duplicates and failed; the exit code is non-zero if anything failed, and
-re-running retries only what's missing.
-
-### `--courses`
-If any ID passed to `--courses` doesn't match one of your courses, the tool stops and lists
-your courses with their IDs instead of downloading everything.
-
-Professors sometimes upload the same file twice. After each download the file is
-compared byte-for-byte with the other files of its course; identical copies are
-removed (the one that sorts first is kept) and listed in `.cmsdl-duplicates.txt`
-in the save folder so they aren't downloaded again. Delete that file to reset it.
-
-### Authentication Failures
-- Verify your username and password are correct
-- Check your internet connection
-- Ensure you can log in to GIU CMS through a web browser
+### Testing against another server
+`CMSDL_BASE_URL` points the tool at another address (used for testing with a local mock
+server). Your password is sent to that address, so only `https://` addresses, or `http://`
+on `localhost`/`127.0.0.1`/`[::1]`, are accepted, without a user name, password, query or
+`#` part. Any other value is ignored with a warning and the real CMS is used.
 
 ## Development
 
-### Building for Release
 ```bash
+cargo test                       # unit tests, parser fixtures and a local mock-server download test
+cargo clippy --all-targets
 cargo build --release
 ```
 

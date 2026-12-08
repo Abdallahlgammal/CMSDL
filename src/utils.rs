@@ -36,7 +36,7 @@ impl CourseFilter for Vec<Course> {
         let mut unique = Vec::new();
 
         for c in self {
-            let key = (c.title.clone(), c.code.clone(), c.course_id);
+            let key = (c.title.clone(), c.code.clone(), c.course_id, c.season_id);
             if seen.insert(key) {
                 unique.push(c.clone());
             }
