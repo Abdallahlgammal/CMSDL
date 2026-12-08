@@ -230,6 +230,47 @@ Ensure the path specified in `save_path` is valid and accessible. The applicatio
 ### "Password must be longer than 8 characters long"
 Passwords must be at least 8 characters. This is validated both during interactive setup and when using command-line arguments.
 
+### "No courses found" / files missing
+GIU may have changed the CMS page layout. Save the pages the tool fetches and inspect them:
+```powershell
+$env:CMSDL_DUMP_DIR = "cms_dump"; cms_dl
+```
+
+### Download layout
+Files are saved as `<save_path>/<Semester>/<CODE - Course Title>/<Category>/<Title>.<ext>`,
+e.g. `Winter 2026/CSEN303 - Software Engineering/Lectures/Lecture 5 - Database.pdf`.
+
+Professors often label CMS material inconsistently, so the category comes from the
+file's **title** whenever it is clear (e.g. "Sheet 3 Solution", "Lecture 5", "Syllabus",
+"Midterm"), and from the CMS label otherwise. Categories: Lectures, Tutorials,
+Tutorial Solutions, Extra Problems, Assignments, Assignment Solutions, Labs, Projects,
+Exams, Exam Solutions, Course Info, Books, Examples, Forms, Supplementary Notes, Other.
+Rules live in `src/downloader/sorting.rs`.
+
+Names are made safe for Windows, duplicates get ` (2)`, ` (3)`… suffixes, and downloads
+are written to a `.part` file first so a failed download is retried on the next run.
+Videos (VoD) are not downloaded; their links are listed in `Videos.txt` in each course folder.
+
+### Updated files
+The tool remembers which CMS upload each file came from (`.cmsdl-links.tsv` in the save
+folder). When a professor replaces a file, the new version is saved next to the old one as
+`<Title> (updated <upload date>).<ext>`; the old file is kept.
+
+### Retries and summary
+Transient failures (dropped connections, timeouts, HTTP 408/429/5xx) are retried up to
+3 times. At the end a summary shows what was downloaded, updated, already up to date,
+skipped as duplicates and failed; the exit code is non-zero if anything failed, and
+re-running retries only what's missing.
+
+### `--courses`
+If any ID passed to `--courses` doesn't match one of your courses, the tool stops and lists
+your courses with their IDs instead of downloading everything.
+
+Professors sometimes upload the same file twice. After each download the file is
+compared byte-for-byte with the other files of its course; identical copies are
+removed (the one that sorts first is kept) and listed in `.cmsdl-duplicates.txt`
+in the save folder so they aren't downloaded again. Delete that file to reset it.
+
 ### Authentication Failures
 - Verify your username and password are correct
 - Check your internet connection

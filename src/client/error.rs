@@ -5,6 +5,9 @@ pub enum Error {
     #[error(transparent)]
     Curl(#[from] curl::Error),
 
-    #[error("failed to build string from utf8")]
-    FromUtf8(#[from] std::string::FromUtf8Error),
+    #[error("authentication failed (HTTP 401): check your username and password")]
+    Unauthorized,
+
+    #[error("unexpected HTTP status {0} while fetching {1}")]
+    HttpStatus(u32, String),
 }

@@ -31,6 +31,7 @@ impl Display for Course {
 
 pub type Courses = Vec<Course>;
 
+#[derive(Default)]
 pub struct CoursesParser;
 
 impl CoursesParser {

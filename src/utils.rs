@@ -21,16 +21,13 @@ pub fn is_valid_path(path_str: &str) -> bool {
         }
     };
 
-    if normalized.as_os_str().is_empty() {
-        return false;
-    }
-
-    true
+    !normalized.as_os_str().is_empty()
 }
 
 pub trait CourseFilter {
     fn deduplicate(&self) -> Vec<Course>;
-    fn find_by_ids(&self, ids: &[i32]) -> Option<Vec<Course>>;
+    /// The courses with these IDs, or the IDs that matched no course.
+    fn find_by_ids(&self, ids: &[i32]) -> Result<Vec<Course>, Vec<i32>>;
 }
 
 impl CourseFilter for Vec<Course> {
@@ -48,7 +45,7 @@ impl CourseFilter for Vec<Course> {
         unique
     }
 
-    fn find_by_ids(&self, ids: &[i32]) -> Option<Vec<Course>> {
+    fn find_by_ids(&self, ids: &[i32]) -> Result<Vec<Course>, Vec<i32>> {
         let id_set: HashSet<i32> = ids.iter().copied().collect();
 
         let filtered: Vec<Course> = self
@@ -58,10 +55,13 @@ impl CourseFilter for Vec<Course> {
             .collect();
 
         let found_ids: HashSet<i32> = filtered.iter().map(|c| c.course_id).collect();
-        if id_set.is_subset(&found_ids) {
-            Some(filtered)
+        let mut missing: Vec<i32> = id_set.difference(&found_ids).copied().collect();
+        missing.sort_unstable();
+
+        if missing.is_empty() {
+            Ok(filtered)
         } else {
-            None
+            Err(missing)
         }
     }
 }

@@ -1,3 +1,5 @@
+use std::{path::PathBuf, time::Instant};
+
 use super::{
     Content, ContentType, Course, Credentials, DownloadOptions, File, HashMap, ProgressBar, error,
 };
@@ -5,13 +7,17 @@ use super::{
 pub(crate) struct DownloadHandler {
     pub(crate) max_file_size: Option<usize>,
     pub(crate) downloaded_size: usize,
-    pub(crate) file: File,
-
-    pub(crate) scroll_offset: usize,
+    /// `None` once the transfer has finished and the file was closed.
+    pub(crate) file: Option<File>,
+    pub(crate) part_path: PathBuf,
     pub(crate) pb: ProgressBar,
-    pub(crate) prefix: String,
 
+    /// Set when we aborted the transfer on purpose (size limit, disk error); such
+    /// failures are not retried.
     pub(crate) error_msg: Option<String>,
+
+    /// The queue item being downloaded, handed back for a retry or the summary.
+    pub(crate) item: DownloadableItem,
 }
 
 pub(crate) struct DownloadableItem {
@@ -21,6 +27,36 @@ pub(crate) struct DownloadableItem {
 
     pub(crate) description: Option<String>,
     pub(crate) download_link: Option<String>,
+
+    /// Where this item will be written, resolved once the whole queue is known.
+    pub(crate) target: Option<PathBuf>,
+    /// The course's folder, the scope within which duplicates are detected.
+    pub(crate) course_dir: PathBuf,
+    /// Position in the sorted queue; among identical files the lowest one is kept.
+    pub(crate) order: usize,
+
+    /// Path whose recorded CMS link is updated once this download succeeds. For a
+    /// new version of a file this is the original file's path, not `target`.
+    pub(crate) link_key: Option<PathBuf>,
+    /// This is a newer version of a file that was downloaded before.
+    pub(crate) is_update: bool,
+
+    pub(crate) attempts: u32,
+    pub(crate) retry_at: Option<Instant>,
+}
+
+/// What a download run did, printed at the end.
+#[derive(Debug, Default)]
+pub struct Summary {
+    pub downloaded: usize,
+    pub updated: usize,
+    pub duplicates: usize,
+    pub up_to_date: usize,
+    pub descriptions: usize,
+    pub videos_listed: usize,
+    pub retries: usize,
+    /// (file, reason)
+    pub failed: Vec<(String, String)>,
 }
 
 pub trait Download<'a> {
@@ -28,7 +64,7 @@ pub trait Download<'a> {
         &self,
         download_options: DownloadOptions,
         credentials: &'a Credentials,
-    ) -> Result<(), error::Error>;
+    ) -> Result<Summary, error::Error>;
 }
 
 pub type CourseContent = HashMap<Course, Vec<Content>>;

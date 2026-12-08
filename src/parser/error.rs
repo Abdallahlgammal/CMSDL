@@ -8,7 +8,7 @@ pub enum Error {
     #[error("failed to parse css selector: {0}")]
     Selector(String),
 
-    #[error("error with curl client: {0}")]
+    #[error("{0}")]
     Client(#[from] crate::client::error::Error),
 
     #[error("failed to parse ID: {0}")]

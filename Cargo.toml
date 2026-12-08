@@ -1,10 +1,9 @@
 [package]
 name = "cms_dl"
-version = "1.0.0"
+version = "1.2.0"
 edition = "2024"
 
 [dependencies]
-anyhow = "1.0.100"
 clap = { version = "4.5.51", features = ["derive"] }
 curl = { version = "0.4.49", features = ["ntlm"] }
 dialoguer = "0.12.0"
