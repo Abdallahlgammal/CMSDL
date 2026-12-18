@@ -46,19 +46,34 @@ impl std::fmt::Debug for Credentials {
 }
 
 /// Describes a TOML error by line, column and message only. The library's own
-/// message quotes the offending line, which may contain the password.
+/// message quotes the offending line, and a type error quotes the value, either of
+/// which may be the password.
 fn toml_problem(text: &str, message: &str, span: Option<std::ops::Range<usize>>) -> String {
     let message = message.trim().trim_end_matches('.');
     let Some(span) = span else {
-        return message.to_string();
+        // Without a position the message can't be checked against the password line,
+        // so only messages that never quote a value are passed on.
+        return if message.starts_with("duplicate key") || message.starts_with("missing field") {
+            message.to_string()
+        } else {
+            "a value could not be read".to_string()
+        };
     };
     let start = span.start.min(text.len());
     let before = &text[..text.floor_char_boundary(start)];
     let line = before.matches('\n').count() + 1;
     let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
     let line_text = text.lines().nth(line - 1).unwrap_or("");
-    if line_text.trim_start().to_ascii_lowercase().starts_with("password") {
-        format!("line {line}, the password line: {message}; put the password in double quotes")
+    if line_text.to_ascii_lowercase().contains("password") {
+        if message.starts_with("duplicate key") {
+            format!("line {line}: {message}; give the password only once")
+        } else {
+            // Never pass on the message here: "invalid type: integer `20031205`"
+            // would print the password.
+            format!(
+                "line {line}, the password line could not be read; write it as text in double quotes, like password = \"...\""
+            )
+        }
     } else {
         format!("line {line}, column {column}: {message}")
     }
@@ -211,7 +226,9 @@ fn set_value(doc: &mut toml_edit::DocumentMut, section: &str, key: &str, value: 
 fn render(path: &Path, existing: Option<&str>, pending: &Pending) -> Result<String, Error> {
     // Keep the file's byte-order mark and line endings as they were.
     let bom = existing.is_some_and(|t| t.starts_with('\u{feff}'));
-    let crlf = existing.is_some_and(|t| t.contains("\r\n"));
+    // Only a file that uses Windows line endings throughout is converted back; in a
+    // mixed file a blanket conversion would also change newlines inside values.
+    let crlf = existing.is_some_and(|t| t.contains("\r\n") && t.matches('\n').count() == t.matches("\r\n").count());
     let existing = existing.map(|t| t.strip_prefix('\u{feff}').unwrap_or(t));
     let mut doc: toml_edit::DocumentMut = match existing {
         Some(text) => text.parse().map_err(|e: toml_edit::TomlError| Error::Edit {
@@ -248,11 +265,19 @@ fn render(path: &Path, existing: Option<&str>, pending: &Pending) -> Result<Stri
 
 /// Write `content` to `path` atomically (temp file in the same folder, then rename).
 /// On Unix the file is only readable by the owner, since it holds the password.
+/// A symbolic link is followed, so the file it points to is updated, and on Windows
+/// an existing file keeps its permissions.
 fn write_atomic(path: &Path, content: &str) -> Result<(), Error> {
     let write_err = |source| Error::Write {
         path: path.to_path_buf(),
         source,
     };
+    let resolved = if path.exists() {
+        fs::canonicalize(path).map_err(write_err)?
+    } else {
+        path.to_path_buf()
+    };
+    let path = resolved.as_path();
     let parent = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
@@ -283,13 +308,52 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), Error> {
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&tmp, path)
+        replace_file(&tmp, path)
     })();
 
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result.map_err(write_err)
+}
+
+/// Move `tmp` over `path`. On Windows an existing file is replaced with ReplaceFileW,
+/// which keeps that file's permissions (a plain rename would give it the folder's
+/// default permissions instead).
+fn replace_file(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    if path.exists() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW};
+        let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
+        let (target, source) = (wide(path), wide(tmp));
+        // SAFETY: both strings are NUL-terminated and outlive the call; the optional
+        // pointers are null as the API allows.
+        let ok = unsafe {
+            ReplaceFileW(
+                target.as_ptr(),
+                source.as_ptr(),
+                std::ptr::null(),
+                REPLACEFILE_IGNORE_MERGE_ERRORS,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        return if ok != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) };
+    }
+    fs::rename(tmp, path)
+}
+
+/// A folder typed or pasted at the prompt, without the quotes Explorer's
+/// "Copy as path" adds and without surrounding spaces.
+fn clean_prompted_path(input: &str) -> &str {
+    let trimmed = input.trim();
+    trimmed
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .or_else(|| trimmed.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')))
+        .unwrap_or(trimmed)
+        .trim()
 }
 
 // ---------------------------------------------------------------------------
@@ -342,14 +406,15 @@ impl Prompter for TerminalPrompter {
         Ok(Input::with_theme(&ColorfulTheme::default())
             .with_prompt("Save Downloads To")
             .validate_with(|input: &String| -> Result<(), Error> {
-                if !input.trim().is_empty() && is_valid_path(input) {
+                let input = clean_prompted_path(input);
+                if !input.is_empty() && is_valid_path(input) {
                     Ok(())
                 } else {
                     Err(Error::InvalidPath)
                 }
             })
-            .interact_text()?
-            .into())
+            .interact_text()
+            .map(|input| PathBuf::from(clean_prompted_path(&input)))?)
     }
 }
 

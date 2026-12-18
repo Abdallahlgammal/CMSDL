@@ -10,6 +10,9 @@ pub enum Error {
     #[error("authentication failed (HTTP 401): check your username and password")]
     Unauthorized,
 
+    #[error("the CMS page {0} is larger than any real page (over 32 MB); stopped reading it")]
+    PageTooLarge(String),
+
     #[error("unexpected HTTP status {0} while fetching {1}")]
     HttpStatus(u32, String),
 }

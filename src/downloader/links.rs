@@ -7,10 +7,12 @@
 //! `<Title> (updated <date>).<ext>`. The link is also how a file is found again
 //! after its folder or name changed, so it can be moved instead of downloaded again.
 //!
-//! Each line is `path<TAB>link<TAB>course`, where `course` (`c<course id>s<season
-//! id>`) says which course the file belongs to, so a file is only ever moved within
-//! its own course, even when the course or semester is renamed on the CMS. Lines
-//! written by older versions have no course.
+//! Each line is `path<TAB>link<TAB>course<TAB>hash`, where `course` (`c<course
+//! id>s<season id>`) says which course the file belongs to, so a file is only ever
+//! moved within its own course, even when the course or semester is renamed on the
+//! CMS. `hash` is only set for text notes: it is the hash of the text this tool
+//! wrote, so a note you edited is recognised and left alone. Lines written by older
+//! versions have no course or hash.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -34,6 +36,8 @@ struct Entry {
     link: String,
     /// The course the file belongs to; `None` for lines from older versions.
     course: Option<String>,
+    /// For text notes: hash of the text this tool wrote (see [`text_hash`]).
+    hash: Option<String>,
 }
 
 pub(crate) struct Links {
@@ -45,6 +49,8 @@ pub(crate) struct Links {
     unsaved: usize,
     /// Problems found while loading, for the caller to show.
     pub(crate) warnings: Vec<String>,
+    /// The list existed when it was loaded (false on the first run in a folder).
+    pub(crate) existed: bool,
 }
 
 /// Links are compared ignoring case (the CMS web server does) and without stray
@@ -67,6 +73,7 @@ impl Links {
             by_link: HashMap::new(),
             unsaved: 0,
             warnings: Vec::new(),
+            existed: false,
         };
         let file = save_path.join(STATE_FILE);
 
@@ -81,12 +88,13 @@ impl Links {
             }
         };
 
+        links.existed = true;
         let text = String::from_utf8_lossy(&raw);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut bad = 0;
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut parts = line.split('\t');
-            let (rel, link, course) = (parts.next(), parts.next(), parts.next());
+            let (rel, link, course, hash) = (parts.next(), parts.next(), parts.next(), parts.next());
             match (rel, link) {
                 // Paths must stay inside the save folder.
                 (Some(rel), Some(link))
@@ -95,8 +103,8 @@ impl Links {
                         && is_safe_relative(rel.trim()) =>
                 {
                     let rel = rel.trim().replace('\\', "/");
-                    let course = course.map(str::trim).filter(|c| !c.is_empty()).map(String::from);
-                    links.insert(rel, normalize_link(link), course);
+                    let field = |f: Option<&str>| f.map(str::trim).filter(|c| !c.is_empty()).map(String::from);
+                    links.insert(rel, normalize_link(link), field(course), field(hash));
                 }
                 _ => bad += 1,
             }
@@ -115,11 +123,11 @@ impl Links {
         Ok(links)
     }
 
-    fn insert(&mut self, rel: String, link: String, course: Option<String>) {
+    fn insert(&mut self, rel: String, link: String, course: Option<String>, hash: Option<String>) {
         let key = rel.to_lowercase();
         self.unindex(&key);
         self.by_link.entry(link.clone()).or_default().insert(key.clone());
-        self.map.insert(key, Entry { rel, link, course });
+        self.map.insert(key, Entry { rel, link, course, hash });
     }
 
     fn unindex(&mut self, key: &str) {
@@ -147,6 +155,7 @@ impl Links {
     }
 
     /// The course a recorded file belongs to, if known.
+    #[cfg(test)]
     pub(crate) fn course(&self, path: &Path) -> Option<&str> {
         self.map
             .get(&self.rel(path).to_lowercase())
@@ -160,21 +169,48 @@ impl Links {
         self.set_in(path, link, course.as_deref());
     }
 
-    /// Records that `path` came from `link` and belongs to `course`.
+    /// Records that `path` came from `link` and belongs to `course`. A note's hash is
+    /// kept while the link stays the same.
     pub(crate) fn set_in(&mut self, path: &Path, link: &str, course: Option<&str>) {
         let rel = self.rel(path);
         let link = normalize_link(link);
         let key = rel.to_lowercase();
         let course = course.map(String::from);
-        if self
-            .map
-            .get(&key)
-            .is_some_and(|e| e.rel == rel && e.link == link && e.course == course)
-        {
+        let old = self.map.get(&key);
+        if old.is_some_and(|e| e.rel == rel && e.link == link && e.course == course) {
             return;
         }
-        self.insert(rel, link, course);
+        let hash = old.filter(|e| e.link == link).and_then(|e| e.hash.clone());
+        self.insert(rel, link, course, hash);
         self.unsaved += 1;
+    }
+
+    /// The hash of the text this tool last wrote to a note, if recorded.
+    pub(crate) fn hash(&self, path: &Path) -> Option<&str> {
+        self.map
+            .get(&self.rel(path).to_lowercase())
+            .and_then(|e| e.hash.as_deref())
+    }
+
+    /// Records the hash of the text just written to a recorded note.
+    pub(crate) fn set_hash(&mut self, path: &Path, hash: &str) {
+        let key = self.rel(path).to_lowercase();
+        if let Some(e) = self.map.get_mut(&key)
+            && e.hash.as_deref() != Some(hash)
+        {
+            e.hash = Some(hash.to_string());
+            self.unsaved += 1;
+        }
+    }
+
+    /// A recorded file moved: everything recorded about it moves along.
+    pub(crate) fn rename(&mut self, from: &Path, to: &Path) {
+        let key = self.rel(from).to_lowercase();
+        self.unindex(&key);
+        if let Some(e) = self.map.remove(&key) {
+            self.insert(self.rel(to), e.link, e.course, e.hash);
+            self.unsaved += 1;
+        }
     }
 
     pub(crate) fn remove(&mut self, path: &Path) {
@@ -235,9 +271,12 @@ impl Links {
         let mut lines: Vec<String> = self
             .map
             .values()
-            .map(|e| match &e.course {
-                Some(course) => format!("{}\t{}\t{course}\n", e.rel, e.link),
-                None => format!("{}\t{}\n", e.rel, e.link),
+            .map(|e| match (&e.course, &e.hash) {
+                (course, Some(hash)) => {
+                    format!("{}\t{}\t{}\t{hash}\n", e.rel, e.link, course.as_deref().unwrap_or(""))
+                }
+                (Some(course), None) => format!("{}\t{}\t{course}\n", e.rel, e.link),
+                (None, None) => format!("{}\t{}\n", e.rel, e.link),
             })
             .collect();
         lines.sort();
@@ -259,6 +298,20 @@ pub(crate) fn is_safe_relative(rel: &str) -> bool {
             .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
+/// Added to a file's name while it is written. Specific to this tool, so leftovers
+/// of a crash can be cleaned up without touching anyone else's `.tmp` files.
+pub(crate) const TMP_SUFFIX: &str = ".cmsdl-tmp";
+
+/// Hash of a note's text (64-bit FNV-1a, which stays the same across versions).
+pub(crate) fn text_hash(data: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in data {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
 /// Writes via a temporary file so a crash or power cut mid-write can't leave a
 /// truncated file.
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
@@ -266,7 +319,7 @@ pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(".tmp");
+    tmp_name.push(TMP_SUFFIX);
     let tmp = path.with_file_name(tmp_name);
     let result = (|| {
         let mut f = fs::File::create(&tmp)?;

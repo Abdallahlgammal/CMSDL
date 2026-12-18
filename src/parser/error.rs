@@ -21,6 +21,12 @@ pub enum Error {
     CourseRowsUnreadable(usize),
 
     #[error(
+        "the course list on the CMS home page has columns this version doesn't know ({0}) \
+         — the page layout may have changed"
+    )]
+    CourseColumnsUnknown(String),
+
+    #[error(
         "could not find any course content on the course page — the page layout may have \
          changed, or the login did not work"
     )]

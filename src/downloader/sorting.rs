@@ -56,7 +56,7 @@ macro_rules! rule {
 // as the whole title.
 rule!(
     SOLUTION_STRONG,
-    r"\b(solved|model\s*answers?|answer\s*keys?|ans\s+keys?|marking\s+schemes?|musterl(ö|oe)sung(en)?|l(ö|oe)sung(en)?|l(ö|oe)sungs(schlüssel|blatt|hinweise|vorschlag|vorschläge|weg|wege))\b|\b(exam|quiz|test|midterm|final)\s+keys?\b|^keys?$|(^|\s)(حلول|حل|إجابات|إجابة)(\s|$)|^ال(حلول|حل|إجابات|إجابة)$|(ال)?إجابة\s+(ال)?نموذجية"
+    r"\b(solved|model\s*answers?|(model|worked|full|detailed|complete|official|suggested)\s+solutions?|answer\s*keys?|ans\s+keys?|marking\s+schemes?|musterl(ö|oe)sung(en)?|l(ö|oe)sung(en)?|l(ö|oe)sungs(schlüssel|blatt|hinweise|vorschlag|vorschläge|weg|wege))\b|\b(exam|quiz|test|midterm|final)\s+keys?\b|^keys?$|(^|\s)(حلول|حل|إجابات|إجابة)(\s|$)|^ال(حلول|حل|إجابات|إجابة)$|(ال)?إجابة\s+(ال)?نموذجية"
 );
 // "Solution", "answer" and their abbreviations are also everyday subject words
 // ("Pharmaceutical Solutions", "Solutions of ODEs", "ANS Drugs"), so they only
@@ -67,18 +67,33 @@ rule!(SEGMENT_SPLIT, r"\s+[-–—]+\s*|[-–—]+\s+|[:()\[\]|,;]");
 rule!(WORD, r"[\p{L}\p{N}]+");
 rule!(
     DOC_WORD,
-    r"^(sheets?|tutorials?|tut|tutorium|exercises?|assignments?|homeworks?|hw|labs?|quiz(zes)?|exams?|mid-?terms?|finals?|tests?|problems?|sets?|sections?|chapters?|ch|lectures?|lec|tasks?|projects?|practice|revision|manual|keys?|übung(en)?|uebung(en)?|übungsblatt|aufgaben?|hausaufgaben?|klausur|probeklausur|modell?tests?|worksheets?|workbook|assessments?|papers?|coursework|psets?|recitations?|with)$"
+    r"^(sheets?|tutorials?|tut|tutorium|exercises?|assignments?|homeworks?|hw|labs?|quiz(zes)?|exams?|mid-?terms?|finals?|tests?|problems?|sections?|chapters?|ch|lectures?|lec|tasks?|projects?|practice|revision|manual|keys?|übung(en)?|uebung(en)?|übungsblatt|aufgaben?|hausaufgaben?|klausur|probeklausur|modell?tests?|worksheets?|workbook|assessments?|papers?|coursework|psets?|recitations?|with)$"
 );
+// "Keys" alone: an answer key, unless the file is labelled as a lecture.
+rule!(KEY_ONLY, r"^keys?$");
 // A blank sheet to write answers on, not a solution.
 rule!(ANSWER_SHEET, r"\banswer[\s-]*sheets?\b");
 rule!(
     COURSE_INFO_RE,
     r"(\bsyllabus|\bcourse\s+(outl|description|policy|policies|info|overview|(knowledge\s+)?map)|\btime\s*-?\s*table|\boffice\s+hours|\bschedules?\b|\bgrading\s+(scheme|policy)|\bgrades\b|\bgrade\s+distribution|\b(mid-?\s*terms?|finals?|exams?|quiz(zes)?|course\s*work|total)\s+(results|marks)\b|\b(tutorial|lab|section)\s+groups?\b|\bseating|\bhall\s+allocation|\bcurriculum)"
 );
+// Marks, results and groups of something are course admin, whatever comes first:
+// "Assignment 4 Grades", "Tutorial 3 Groups".
+rule!(COURSE_INFO_TAIL, r"\b(grades|marks|results|groups|seating)\s*$");
+// For a file labelled as a lecture only unmistakable admin counts ("Master
+// Production Schedule" and "Steel Grades" are lectures).
+rule!(
+    COURSE_INFO_STRONG,
+    r"(\bsyllabus|\bcourse\s+(outl|description|policy|policies|info|overview)|\btime\s*-?\s*table|\boffice\s+hours|\bgrading\s+(scheme|policy)|\bgrade\s+distribution|\bseating|\bhall\s+allocation|\bexam\s+schedules?)"
+);
 // Data sheets are lab material, and "Formula Student" is a racing series.
 rule!(
     FORMULA_SHEET,
     r"\b(formula(e|s)?[\s-]*sheets?|formulas|formulae|formula\s+(lists?|for)|cheat[\s-]*sheets?|equation[\s-]*sheets?|formelsammlung)\b|^formula$"
+);
+rule!(
+    FORMULA_SHEET_STRONG,
+    r"\b(formula(e|s)?[\s-]*sheets?|cheat[\s-]*sheets?|equation[\s-]*sheets?|formelsammlung)\b"
 );
 // What the title starts with says most about it: "Lecture 7 - Midterm revision" is
 // a lecture, "Sheet 4 (quiz preparation)" a tutorial sheet, "Tutorial on Exam
@@ -92,7 +107,17 @@ rule!(
     EXAM_TAIL,
     r"\b(quiz(zes)?|exams?|mid-?\s*terms?)(\s+\d+)?(\s+(solutions?|answers?|sol|ans|model\s*answers?|keys?))?\s*$"
 );
-rule!(LEADING_SHEET, r"\bsheets?\b");
+// "Lecture 3 Sheet", "Lecture 5 - Sheet 2", but not "Lecture 5 - Balance Sheet".
+rule!(
+    LEADING_SHEET,
+    r"\bsheets?\s*#?\s*\d|\b(problem|exercise|work|practice|tutorial|activity)\s*sheets?\b|\bsheets?\s*$"
+);
+rule!(
+    NOT_A_SHEET,
+    r"\b(balance|data|spread|cheat|formula|answer|attendance|fact|style|time|score|tally|signup|sign-up)\s*-?\s*sheets?\b|\bsheet\s+(piles?|metal|music)"
+);
+// "Chapter 7 Problems" is practice, not the chapter.
+rule!(PROBLEMS_TAIL, r"\b(problems|exercises|questions|mcqs)\s*$");
 rule!(SUMMARY, r"\b(summary|summaries|zusammenfassung)\b|ملخص");
 rule!(
     EXAM,
@@ -103,6 +128,12 @@ rule!(
     EXAM_PREP,
     r"\b(mid-?\s*terms?|finals?|exams?|quiz(zes)?)\s+(revision|review|prep|preparation)\b|\b(revision|review|prep|preparation)\s+(for\s+(the\s+)?)?(mid-?\s*terms?|finals?|exams?|quiz(zes)?)\b"
 );
+// For a file labelled as a lecture an exam word must clearly mean an exam ("Quiz
+// Show Theory", "Midterm Elections" are lectures).
+rule!(
+    EXAM_STRONG,
+    r"\b(mid-?\s*terms?|quiz(zes)?|exams?|finals?|class\s+tests?)\s*#?\s*(\d|\(|$)|\b(final|mid-?\s*term)\s+exams?\b|\b(past|sample|practice|mock)\s+(papers?|exams?|finals?|mid-?\s*terms?|quiz(zes)?)\b|klausur|prüfung|\b(?:ال)?(امتحان|اختبار|كويز|ميدترم)"
+);
 // Lectures about exams, labelled as lectures.
 rule!(
     EXAM_TOPIC,
@@ -110,24 +141,42 @@ rule!(
 );
 rule!(
     EXTRA_PROBLEMS_RE,
-    r"\b(extra|practice|revision|additional|review)\s+(problems?|exercises?|questions|sheets?)\b|\b(questions?|mcqs?)\s+banks?\b|^extra\s+sheets?\b|^revision\b|\b(?:ال)?مراجعة"
+    r"\b(extra|practice|revision|additional|review)\s+(problems?|exercises?|questions|sheets?)\b|\b(questions?|mcqs?|test)\s+banks?\b|^extra\s+sheets?\b|^revision\b|\b(?:ال)?مراجعة"
 );
 // "Lab assignment 2" is an assignment, "Lab project" a project.
 rule!(LAB_ASSIGNMENT, r"\blab\s+(assignments?|homeworks?|hw)\b");
 rule!(LAB_PROJECT, r"\blab\s+projects?\b");
 rule!(
     LAB,
-    r"(^lab\b|\blab\s*(reports?|manuals?|sheets?|sessions?|\d+)\b|\w\s+lab$|\blaboratory\b|\b(pre|post)-?\s*labs?\b|^reports?\s*\d|\bexperiment\s*\d|\bpraktikum\b|\b(?:ال)?معمل)"
+    r"(^labs?\b|\blab\s*(reports?|manuals?|sheets?|sessions?|\d+)\b|\w\s+lab$|\blaboratory\b|\b(pre|post)-?\s*labs?\b|\bexperiment\s*\d|\bpraktikum\b|\b(?:ال)?معمل)"
+);
+// "Report 2" is a lab report only when the file is labelled as lab material (or not
+// labelled usefully).
+rule!(REPORT_N, r"^reports?\s*\d");
+// For a file labelled as a lecture ("Lab Animal Ethics", "Laboratory Medicine").
+rule!(
+    LAB_STRONG,
+    r"\blab\s*(reports?|manuals?|sheets?|sessions?|\d+)\b|\b(pre|post)-?\s*labs?\b|\bexperiment\s*\d|\bpraktikum\b"
 );
 // Bare "sheet" or "exercise" says little ("Attendance sheet", "Sheet Metal Forming",
 // "Exercise Physiology"), so they only count with a number or a clear companion.
 rule!(
     TUTORIAL,
-    r"\b(tutorials?|tutorium|tut\s*\d+|sheets?\s*#?\s*\d+|(problem|exercise|tutorial|work|practice)\s*sheets?|exercises?\s*#?\s*\d+|problem\s+sets?|worksheets?|recitations?|übung(en)?|uebung(en)?|übungsblatt|aufgabenblatt|blatt\s*\d+)\b|^sheets?\s+(solutions?|answers?)|^exercises?$|\b(?:ال)?(تمارين|تمرين|سكشن|شيت)"
+    r"\b(tutorials?|tutorium|tut\s*\d+|sheets?\s*#?\s*\d+|(problem|exercise|tutorial|work)\s*sheets?|exercises?\s*#?\s*\d+|problem\s+sets?|exercise\s+(sets?|booklets?)|booklet\s+of\s+exercises|worksheets?|recitations?|übung(en)?|uebung(en)?|übungsblatt|aufgabenblatt|blatt\s*\d+)\b|^sheets?\s+(solutions?|answers?)|^exercises?$|^exercises?\s+(chapter|ch|for|on)\b|\b(?:ال)?(تمارين|تمرين|سكشن|شيت)"
+);
+// For a file labelled as a lecture ("Tutorial on Kalman Filters" is a lecture).
+rule!(
+    TUTORIAL_STRONG,
+    r"\b(tutorials?|tut|sheets?|exercises?|recitations?|worksheets?|problem\s+sets?)\s*#?\s*\d|^(tutorials?|exercises?|sheets?)$|\b(problem|exercise|practice)\s+sheets?\b|\b(?:ال)?(تمارين|تمرين|سكشن|شيت)"
 );
 rule!(
     ASSIGNMENT,
-    r"\b(assignments?|homeworks?|hw\s*\d+|hw|hausaufgaben?)\b|\b(?:ال)?واجب"
+    r"\b(assignments?|homeworks?|hw\s*\d+|hausaufgaben?)\b|\b(?:ال)?واجب"
+);
+// For a file labelled as a lecture ("Assignment Problem", "Register Assignment").
+rule!(
+    ASSIGNMENT_STRONG,
+    r"\b(assignments?|homeworks?|hw)\s*#?\s*\d|^(assignments?|homeworks?)$|\bhausaufgaben?\b|\b(?:ال)?واجب"
 );
 rule!(PROJECT, r"\b(projects?|milestones?)\b|projekt|\b(?:ال)?مشروع");
 // For files the CMS labels as lectures, "project" must clearly mean a project
@@ -162,7 +211,7 @@ rule!(
 rule!(EXAMPLE, r"(\bannotated\s+transcript|\bsamples?\b|\bexamples?\b)");
 rule!(
     EXAMPLE_STRONG,
-    r"\bannotated\s+transcript|\bexamples?\b|\bsamples?\s+(?:\w+\s+)?(outlines?|speech(es)?|presentations?|reports?|essays?|papers?|letters?|answers?|solutions?|cvs?|resumes?|codes?|projects?|submissions?|transcripts?|outputs?|exams?|questions?)\b"
+    r"\bannotated\s+transcript|^(worked\s+|solved\s+)?examples?\s*(#?\s*\d.*)?$|\bworked\s+examples?\b|\bexamples?\s*#?\s*\d|\bsamples?\s+(?:\w+\s+)?(outlines?|speech(es)?|presentations?|reports?|essays?|papers?|letters?|answers?|solutions?|cvs?|resumes?|codes?|projects?|submissions?|transcripts?|outputs?|exams?|questions?)\b"
 );
 rule!(FORM, r"\bforms?\b");
 rule!(
@@ -194,7 +243,9 @@ fn weak_solution(title: &str) -> bool {
             let prev = i.checked_sub(1).map(|j| words[j]);
             let next = words.get(i + 1).copied();
             let found = match (prev, next) {
-                (_, Some("of" | "and")) => false,
+                // "Solution of Tutorial 5", but not "Solutions of ODEs".
+                (_, Some("of")) => words.get(i + 2).is_some_and(|w| DOC_WORD.is_match(w)),
+                (_, Some("and")) => false,
                 (_, Some("to" | "for")) => words.get(i + 2).is_some_and(|w| is_doc_word(w)),
                 (Some("and"), _) => {
                     i >= 2 && matches!(words[i - 2], "problem" | "problems" | "exercise" | "exercises")
@@ -224,33 +275,53 @@ pub(crate) fn category_folder(title: &str, content_type: &ContentType) -> String
     let title = title.replace('_', " ");
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     let title = ANSWER_SHEET.replace_all(&title, " ").trim().to_string();
-    let solution = SOLUTION_STRONG.is_match(&title) || weak_solution(&title);
-    let pick = |plain: &'static str, solved: &'static str| if solution { solved } else { plain };
-    let lecture_folder = pick(LECTURES, SOLUTIONS);
     let labelled_lecture = matches!(
         content_type,
         ContentType::LectureSlides | ContentType::LectureNotes
     );
+    let solution = (SOLUTION_STRONG.is_match(&title) && !(labelled_lecture && KEY_ONLY.is_match(&title)))
+        || weak_solution(&title);
+    let pick = |plain: &'static str, solved: &'static str| if solution { solved } else { plain };
+    let lecture_folder = pick(LECTURES, SOLUTIONS);
+    // A word that clearly names another kind of file still beats a lecture label,
+    // but a subject word that merely looks like one doesn't.
+    let by_label = |plain: &Regex, strong: &Regex| {
+        if labelled_lecture { strong.is_match(&title) } else { plain.is_match(&title) }
+    };
     // Other labels say nothing, so weak title words may decide.
     let specific_label = !matches!(content_type, ContentType::Other | ContentType::Unknown(_));
 
+    // "Tutorial on Kalman Filters" (the second form) doesn't count for a file
+    // labelled as a lecture.
     let leading = LEADING
         .captures(&title)
-        .and_then(|c| c.get(1).or_else(|| c.get(2)))
+        .and_then(|c| c.get(1).or_else(|| c.get(2).filter(|_| !labelled_lecture)))
         .map(|m| m.as_str().to_lowercase());
+    let lecture_word = |w: &str| {
+        ["lecture", "lect", "lec", "topic", "chapter", "ch", "kapitel", "lektion", "l"]
+            .iter()
+            .any(|l| w.trim_end_matches('s') == *l)
+    };
     let by_leading = leading.as_deref().map(|word| {
-        if word.starts_with("assignment") || word.starts_with("homework") || word == "hw" {
-            pick(ASSIGNMENTS, ASSIGNMENT_SOLUTIONS)
+        if !lecture_word(word) && COURSE_INFO_TAIL.is_match(&title) {
+            // "Assignment 4 Grades", "Lab 1 Exam Results".
+            COURSE_INFO
         } else if word.starts_with("project") {
             PROJECTS
         } else if EXAM_TAIL.is_match(&title) {
+            // "Lab 3 Quiz", "Assignment 2 Quiz".
             pick(EXAMS, EXAM_SOLUTIONS)
+        } else if word.starts_with("assignment") || word.starts_with("homework") || word == "hw" {
+            pick(ASSIGNMENTS, ASSIGNMENT_SOLUTIONS)
         } else if word.starts_with("lab") {
             pick(LABS, LAB_SOLUTIONS)
         } else if word.starts_with("tut") || word.starts_with("sheet") || word.starts_with("exercise") {
             pick(TUTORIALS, TUTORIAL_SOLUTIONS)
-        } else if LEADING_SHEET.is_match(&title) {
+        } else if LEADING_SHEET.is_match(&title) && !NOT_A_SHEET.is_match(&title) {
             // "Lecture 3 Sheet".
+            pick(TUTORIALS, TUTORIAL_SOLUTIONS)
+        } else if PROBLEMS_TAIL.is_match(&title) {
+            // "Chapter 7 Problems".
             pick(TUTORIALS, TUTORIAL_SOLUTIONS)
         } else if SUMMARY.is_match(&title) {
             SUPPLEMENTARY
@@ -264,7 +335,9 @@ pub(crate) fn category_folder(title: &str, content_type: &ContentType) -> String
     } else {
         PROJECT.is_match(&title)
     };
-    let exam = EXAM.is_match(&title) && !(labelled_lecture && EXAM_TOPIC.is_match(&title));
+    let exam = by_label(&EXAM, &EXAM_STRONG) && !(labelled_lecture && EXAM_TOPIC.is_match(&title));
+    let report = REPORT_N.is_match(&title)
+        && matches!(content_type, ContentType::LabManual | ContentType::Unknown(_));
     let weak = |plain: &Regex, strong: &Regex| {
         if specific_label {
             strong.is_match(&title)
@@ -275,10 +348,10 @@ pub(crate) fn category_folder(title: &str, content_type: &ContentType) -> String
 
     let by_name = if by_leading.is_some() {
         by_leading
-    } else if COURSE_INFO_RE.is_match(&title) && !project {
+    } else if by_label(&COURSE_INFO_RE, &COURSE_INFO_STRONG) && !project {
         // "Project Schedule" is project material.
         Some(COURSE_INFO)
-    } else if FORMULA_SHEET.is_match(&title) {
+    } else if by_label(&FORMULA_SHEET, &FORMULA_SHEET_STRONG) {
         Some(SUPPLEMENTARY)
     } else if labelled_lecture && LECTURE.is_match(&title) {
         // "Midterm Revision Lecture", labelled as lecture slides.
@@ -296,11 +369,11 @@ pub(crate) fn category_folder(title: &str, content_type: &ContentType) -> String
         Some(pick(ASSIGNMENTS, ASSIGNMENT_SOLUTIONS))
     } else if LAB_PROJECT.is_match(&title) {
         Some(PROJECTS)
-    } else if LAB.is_match(&title) {
+    } else if by_label(&LAB, &LAB_STRONG) || report {
         Some(pick(LABS, LAB_SOLUTIONS))
-    } else if TUTORIAL.is_match(&title) {
+    } else if by_label(&TUTORIAL, &TUTORIAL_STRONG) {
         Some(pick(TUTORIALS, TUTORIAL_SOLUTIONS))
-    } else if ASSIGNMENT.is_match(&title) {
+    } else if by_label(&ASSIGNMENT, &ASSIGNMENT_STRONG) {
         Some(pick(ASSIGNMENTS, ASSIGNMENT_SOLUTIONS))
     } else if project {
         Some(PROJECTS)
@@ -340,6 +413,12 @@ fn label_folder(content_type: &ContentType, solution: bool) -> String {
         ContentType::Project => PROJECTS,
         ContentType::VoD => VIDEOS,
         ContentType::Other => pick(OTHER, SOLUTIONS),
+        // A label that names one of this tool's own folders would mix with it.
+        ContentType::Unknown(label)
+            if label.eq_ignore_ascii_case(DESCRIPTIONS) || label.eq_ignore_ascii_case(VIDEOS) =>
+        {
+            pick(OTHER, SOLUTIONS)
+        }
         ContentType::Unknown(label) => return label.clone(),
     };
     folder.to_string()
@@ -625,6 +704,68 @@ mod tests {
         assert_eq!(f("L5", T::Other), LECTURES);
         assert_eq!(f("Lecture 3 Sheet", T::Exercise), TUTORIALS);
         assert_eq!(f("Chapter 3 Summary", T::Other), SUPPLEMENTARY);
+    }
+
+    /// Findings of the third audit; every title here is invented.
+    #[test]
+    fn findings_from_the_third_audit() {
+        // Answer keys under other names.
+        assert_eq!(f("Quiz 2 Model Solution", T::Exam), EXAM_SOLUTIONS);
+        assert_eq!(f("Assignment 3 Model Solution", T::Assignment), ASSIGNMENT_SOLUTIONS);
+        assert_eq!(f("Model Solution", T::Exam), EXAM_SOLUTIONS);
+        assert_eq!(f("Detailed Solution - Sheet 3", T::Exercise), TUTORIAL_SOLUTIONS);
+        assert_eq!(f("Full Solution Tutorial 4", T::TutorialNotes), TUTORIAL_SOLUTIONS);
+        assert_eq!(f("Solution of Tutorial 5", T::Other), TUTORIAL_SOLUTIONS);
+        assert_eq!(f("Solutions of Sheet 3", T::Exercise), TUTORIAL_SOLUTIONS);
+        // Not every sheet is a tutorial sheet.
+        assert_eq!(f("Lecture 5 - Balance Sheet", T::LectureNotes), LECTURES);
+        assert_eq!(f("Lecture 6 - Statement of Cash Flows and Balance Sheet", T::LectureNotes), LECTURES);
+        assert_eq!(f("Lecture 11 Sheet Piles", T::LectureSlides), LECTURES);
+        assert_eq!(f("Lecture 5 - Sheet 2", T::Exercise), TUTORIALS);
+        // Marks and groups are course admin.
+        assert_eq!(f("Assignment 4 Grades", T::Assignment), COURSE_INFO);
+        assert_eq!(f("Project 1 Grades", T::Project), COURSE_INFO);
+        assert_eq!(f("Lab 1 Exam Results", T::LabManual), COURSE_INFO);
+        assert_eq!(f("Tutorial 3 Groups", T::Other), COURSE_INFO);
+        // Subject words don't override a lecture label.
+        for title in [
+            "Assignment Problem (Hungarian Method)",
+            "Register Assignment in Compilers",
+            "HW/SW Co-design",
+            "Lab Animal Ethics",
+            "Laboratory Medicine Overview",
+            "Quiz Show Theory in Media",
+            "Midterm Elections",
+            "Exam Question Design for Teachers",
+            "Tutorial on Kalman Filters",
+            "Master Production Schedule",
+            "Steel Grades",
+            "Chemical Formulas",
+            "Examples of Recursion",
+            "Answer Set Programming",
+            "Keys",
+        ] {
+            assert_eq!(f(title, T::LectureSlides), LECTURES, "{title}");
+        }
+        assert_eq!(f("Embedded HW Design", T::Other), OTHER);
+        // ...but a numbered one still does.
+        assert_eq!(f("Quiz 3", T::LectureSlides), EXAMS);
+        assert_eq!(f("Assignment 2", T::LectureNotes), ASSIGNMENTS);
+        assert_eq!(f("Lab 4", T::LectureNotes), LABS);
+        // Reports are lab reports only for lab material.
+        assert_eq!(f("Report 2", T::Assignment), ASSIGNMENTS);
+        assert_eq!(f("Report 3", T::Project), PROJECTS);
+        // The same order whatever comes first.
+        assert_eq!(f("Assignment 2 Quiz", T::Assignment), EXAMS);
+        // Gaps.
+        assert_eq!(f("Labs", T::Other), LABS);
+        assert_eq!(f("Exercises Chapter 2", T::Other), TUTORIALS);
+        assert_eq!(f("Exercise Set 1", T::Other), TUTORIALS);
+        assert_eq!(f("Booklet of Exercises", T::Other), TUTORIALS);
+        assert_eq!(f("Test Bank Chapter 3", T::Other), EXTRA_PROBLEMS);
+        assert_eq!(f("Chapter 7 Problems", T::Exercise), TUTORIALS);
+        // A CMS label can't take over this tool's own folder.
+        assert_eq!(f("Notes", T::Unknown("Descriptions".into())), OTHER);
     }
 
     #[test]

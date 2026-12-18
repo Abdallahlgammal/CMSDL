@@ -19,13 +19,14 @@ fn file(title: &str, link: &str) -> Content {
         content_type: ContentType::LectureSlides,
         description: None,
         download_link: Some(link.into()),
+        content_id: None,
     }
 }
 
 fn plan_for(base: &Path, content: &CourseContent) -> (Plan, links::Links) {
     let dedup = dedup::Dedup::load(base).unwrap();
     let mut links = links::Links::load(base).unwrap();
-    let plan = plan_downloads(content, base, ORIGIN, &dedup, &mut links);
+    let plan = plan_downloads(content, base, ORIGIN, &dedup, &mut links, true);
     (plan, links)
 }
 
@@ -296,6 +297,7 @@ fn saves_and_refreshes_descriptions() {
                 content_type: ContentType::Other,
                 description: Some("Quiz on Monday".into()),
                 download_link: None,
+                content_id: None,
             },
         ],
     );
@@ -440,11 +442,11 @@ fn writes_video_lists_once() {
     let dir = base.join("Winter 2026/C");
     let mut videos = BTreeMap::new();
     videos.insert(dir.clone(), vec![("Unit 6".to_string(), "https://x/a.mp4".to_string())]);
-    assert_eq!(write_video_lists(&videos).unwrap(), (1, 1));
+    assert_eq!(write_video_lists(&videos, &mut Vec::new()), (1, 1));
     let text = fs::read_to_string(dir.join("Videos.txt")).unwrap();
     assert!(text.contains("Unit 6\r\nhttps://x/a.mp4\r\n"));
     // Unchanged list: the file is left alone.
-    assert_eq!(write_video_lists(&videos).unwrap(), (1, 0));
+    assert_eq!(write_video_lists(&videos, &mut Vec::new()), (1, 0));
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -581,6 +583,7 @@ fn sorts_into_course_and_type_folders() {
                 content_type: ContentType::VoD,
                 description: None,
                 download_link: Some("/v.mp4".into()),
+                content_id: None,
             },
         ],
     );
@@ -619,8 +622,15 @@ fn only_one_run_per_folder() {
     let _ = fs::remove_dir_all(&base);
 }
 
-/// A tiny HTTP server for the download loop: each path behaves differently.
+/// A tiny HTTP server for the download loop: each path behaves differently. Its
+/// home page refuses the login (as after a password change).
 fn mock_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    mock_server_with(false)
+}
+
+/// `login_ok`: whether the home page (asked when several files in a row are
+/// refused) accepts the login.
+fn mock_server_with(login_ok: bool) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{Read, Write};
     use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
@@ -645,7 +655,35 @@ fn mock_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
                 let req = String::from_utf8_lossy(&req);
                 let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
                 let mut extra = String::new();
+                let mut length = true;
                 let (status, body): (&str, Vec<u8>) = match path.as_str() {
+                    "/apps/student/HomePageStn.aspx" if login_ok => ("200 OK", b"<html></html>".to_vec()),
+                    "/apps/student/HomePageStn.aspx" => ("401 Unauthorized", b"no".to_vec()),
+                    "/dl.aspx?id=10" => {
+                        extra = "Content-Disposition: attachment; filename=\"Sheet.pdf\"
+".into();
+                        ("200 OK", b"%PDF-1.4 sheet".to_vec())
+                    }
+                    "/dl.aspx?id=9" => {
+                        extra = "Content-Type: application/octet-stream\r\n".into();
+                        ("200 OK", b"%PDF-1.4 sniffed".to_vec())
+                    }
+                    "/Uploads/family.pl" => {
+                        extra = "Content-Type: text/plain\r\n".into();
+                        ("200 OK", b"parent(a, b).".to_vec())
+                    }
+                    "/ext/get" => {
+                        extra = "Content-Disposition: attachment; filename=\"slides.scr\"\r\n".into();
+                        ("200 OK", b"MZ not a slide".to_vec())
+                    }
+                    "/Uploads/cut.pdf" => {
+                        length = false;
+                        ("200 OK", b"%PDF-1.4 the end never came".to_vec())
+                    }
+                    "/Uploads/whole.pdf" => {
+                        length = false;
+                        ("200 OK", b"%PDF-1.4 complete\n%%EOF\n".to_vec())
+                    }
                     "/dl.aspx?id=7" => {
                         extra = "Content-Disposition: attachment; filename=\"Week 3.pdf\"\r\n".into();
                         ("200 OK", b"%PDF-1.4 script".to_vec())
@@ -677,10 +715,8 @@ fn mock_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
                     p if p.starts_with("/Uploads/denied") => ("401 Unauthorized", b"no".to_vec()),
                     _ => ("404 Not Found", b"nope".to_vec()),
                 };
-                let head = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
-                    body.len()
-                );
+                let length = if length { format!("Content-Length: {}\r\n", body.len()) } else { String::new() };
+                let head = format!("HTTP/1.1 {status}\r\n{length}{extra}Connection: close\r\n\r\n");
                 let _ = stream.write_all(head.as_bytes());
                 let _ = stream.write_all(&body);
             });
@@ -947,7 +983,8 @@ fn dry_run_against_saved_pages() {
     let mut dedup = dedup::Dedup::load(&save).unwrap();
     let mut links = links::Links::load(&save).unwrap();
     println!("warnings: {:?}", links.warnings);
-    let plan = plan_downloads(&content, &save, ORIGIN, &dedup, &mut links);
+    let adopt = !links.existed;
+    let plan = plan_downloads(&content, &save, ORIGIN, &dedup, &mut links, adopt);
     println!(
         "up to date {}, duplicates {}, moves {}, queued {}, texts {}, videos {}",
         plan.up_to_date,
@@ -972,6 +1009,281 @@ fn dry_run_against_saved_pages() {
     println!("moved {}, texts written {}, warnings {:?}", summary.moved, summary.descriptions, summary.warnings);
 
     // A second plan must be a no-op.
-    let plan = plan_downloads(&content, &save, ORIGIN, &dedup, &mut links);
+    let adopt = !links.existed;
+    let plan = plan_downloads(&content, &save, ORIGIN, &dedup, &mut links, adopt);
     println!("second plan: moves {}, queued {}, up to date {}", plan.moves.len(), plan.queue.len(), plan.up_to_date);
+}
+
+fn creds() -> Credentials {
+    Credentials { username: "test".into(), password: "test-password".into() }
+}
+
+fn options_for(base: &Path) -> DownloadOptions {
+    DownloadOptions { max_concurrency: Some(1), max_file_size: None, save_path: base.to_path_buf() }
+}
+
+fn note(title: &str, id: u64, text: &str) -> Content {
+    Content {
+        title: title.into(),
+        content_type: ContentType::Other,
+        description: Some(text.into()),
+        download_link: None,
+        content_id: Some(id),
+    }
+}
+
+#[test]
+fn locked_files_in_a_row_are_not_a_broken_login_when_the_cms_still_accepts_it() {
+    let (origin, _) = mock_server_with(true);
+    let base = test_dir("e2e-locked");
+    let mut content = CourseContent::new();
+    content.insert(
+        course("Winter 2026"),
+        (1..=4).map(|i| file(&format!("Solution {i}"), &format!("/Uploads/denied{i}.pdf"))).chain([file("Lecture", "/Uploads/ok.pdf")]).collect(),
+    );
+    let s = download_from(&content, options_for(&base), &creds(), &origin).unwrap();
+    assert!(!s.login_rejected, "{s:?}");
+    assert_eq!(s.failed.len(), 4);
+    assert_eq!(s.downloaded, 1, "files after the locked ones are still downloaded: {s:?}");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn files_are_named_after_what_the_server_sent() {
+    let (origin, _) = mock_server();
+    let elsewhere = origin.replace("127.0.0.1", "localhost");
+    let base = test_dir("e2e-names");
+    let mut content = CourseContent::new();
+    content.insert(
+        course("Winter 2026"),
+        vec![
+            // No file name, no useful type: recognised from its first bytes.
+            file("Handout", "/dl.aspx?id=9"),
+            // Already ends in the extension the script turns out to send.
+            file("Notes.pdf", "/dl.aspx?id=7"),
+            // Prolog stays Prolog, with its exact name.
+            file("family", "/Uploads/family.pl"),
+            // Another site can't make a slide into a program.
+            file("Slides", &format!("{elsewhere}/ext/get")),
+            // Two items wanting the same name: neither fails, neither keeps ".aspx".
+            file("Reading", "/dl.aspx?id=10"),
+            file("Reading", "/Uploads/other.pdf"),
+        ],
+    );
+    let s = download_from(&content, options_for(&base), &creds(), &origin).unwrap();
+    assert!(s.failed.is_empty(), "{s:?}");
+    let lectures = base.join(SE).join("Lectures");
+    let names: BTreeSet<String> = fs::read_dir(&lectures)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    for want in ["Handout.pdf", "Notes.pdf", "family.pl", "Slides", "Reading.pdf", "Reading (2).pdf"] {
+        assert!(names.contains(want), "{want} missing from {names:?}");
+    }
+    assert!(!names.iter().any(|n| n.ends_with(".aspx") || n.ends_with(".scr") || n.ends_with(".txt")), "{names:?}");
+    // Next run: nothing to do.
+    let s = download_from(&content, options_for(&base), &creds(), &origin).unwrap();
+    assert_eq!((s.downloaded, s.failed.len()), (0, 0), "{s:?}");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_download_cut_off_without_a_length_is_not_kept() {
+    let (origin, _) = mock_server();
+    let base = test_dir("e2e-cut");
+    let mut content = CourseContent::new();
+    content.insert(course("Winter 2026"), vec![file("Cut", "/Uploads/cut.pdf"), file("Whole", "/Uploads/whole.pdf")]);
+    let s = download_from(&content, options_for(&base), &creds(), &origin).unwrap();
+    let lectures = base.join(SE).join("Lectures");
+    assert!(s.failed.iter().any(|(f, r)| f.ends_with("Cut") && r.contains("cut off")), "{s:?}");
+    assert!(!lectures.join("Cut.pdf").exists());
+    assert!(lectures.join("Whole.pdf").exists(), "{s:?}");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_file_of_yours_at_a_new_name_is_not_taken_for_the_cms_file() {
+    let base = test_dir("not-adopted");
+    let dir = base.join(SE).join("Lectures");
+    fs::create_dir_all(&dir).unwrap();
+    // A classmate's copy, put there by you.
+    fs::write(dir.join("Lecture 3.pdf"), b"classmate").unwrap();
+    let mut content = CourseContent::new();
+    content.insert(course("Winter 2026"), vec![file("Lecture 3", "/Uploads/l3.pdf")]);
+    let dedup = dedup::Dedup::load(&base).unwrap();
+    let mut links = links::Links::load(&base).unwrap();
+    let plan = plan_downloads(&content, &base, ORIGIN, &dedup, &mut links, false);
+    assert_eq!(plan.queue.len(), 1);
+    assert_eq!(plan.queue[0].target.as_deref(), Some(dir.join("Lecture 3 (2).pdf").as_path()));
+    // After an interrupted run, the same file is taken to be the download.
+    let mut links = links::Links::load(&base).unwrap();
+    let plan = plan_downloads(&content, &base, ORIGIN, &dedup, &mut links, true);
+    assert_eq!((plan.queue.len(), plan.up_to_date), (0, 1));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn notes_with_the_same_title_keep_their_own_files() {
+    let base = test_dir("notes-same-title");
+    let mut content = CourseContent::new();
+    content.insert(
+        course("Winter 2026"),
+        vec![note("Announcement", 1, "Quiz on Monday"), note("Announcement", 2, "Lab moved")],
+    );
+    let descriptions = base.join(SE).join(sorting::DESCRIPTIONS);
+    for run in 0..3 {
+        let mut links = links::Links::load(&base).unwrap();
+        let plan = plan_for(&base, &content).0;
+        let mut summary = Summary::default();
+        write_descriptions(&plan.descriptions, &mut links, &mut summary);
+        links.save().unwrap();
+        assert_eq!(fs::read_to_string(descriptions.join("Announcement.txt")).unwrap(), "Quiz on Monday");
+        assert_eq!(fs::read_to_string(descriptions.join("Announcement (2).txt")).unwrap(), "Lab moved");
+        if run > 0 {
+            assert_eq!(summary.descriptions, 0, "nothing rewritten on run {run}");
+        }
+    }
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_note_you_edited_is_left_alone() {
+    let base = test_dir("note-edited");
+    let mut content = CourseContent::new();
+    content.insert(course("Winter 2026"), vec![note("Outline", 1, "Week 1: intro")]);
+    let run = |content: &CourseContent| {
+        let mut links = links::Links::load(&base).unwrap();
+        let plan = plan_for(&base, content).0;
+        write_descriptions(&plan.descriptions, &mut links, &mut Summary::default());
+        links.save().unwrap();
+    };
+    run(&content);
+    let path = base.join(SE).join(sorting::DESCRIPTIONS).join("Outline.txt");
+    fs::write(&path, "Week 1: intro\nmy own notes").unwrap();
+    // The CMS text changes too.
+    content.insert(course("Winter 2026"), vec![note("Outline", 1, "Week 1: introduction")]);
+    run(&content);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Week 1: intro\nmy own notes");
+    let cms = path.with_file_name("Outline (CMS).txt");
+    assert_eq!(fs::read_to_string(&cms).unwrap(), "Week 1: introduction");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_renamed_course_takes_its_notes_and_leaves_no_old_folder() {
+    let base = test_dir("rename-notes");
+    let old = course("Winter 2026");
+    let mut content = CourseContent::new();
+    let mut lecture = file("Lecture 1", "/Uploads/l1.pdf");
+    lecture.content_id = Some(10);
+    content.insert(old.clone(), vec![lecture.clone(), note("Outline", 1, "text")]);
+    let (plan, _) = plan_for(&base, &content);
+    fake_download_tagged(&base, &plan);
+    let mut links = links::Links::load(&base).unwrap();
+    write_descriptions(&plan.descriptions, &mut links, &mut Summary::default());
+    links.save().unwrap();
+    let mut videos = BTreeMap::new();
+    videos.insert(course_dir(&base, &old), vec![("Rec".to_string(), "https://x/v.mp4".to_string())]);
+    write_video_lists(&videos, &mut Vec::new());
+
+    // The semester is renamed on the CMS.
+    let mut renamed = old.clone();
+    renamed.season = "Winter 2026 (Main)".into();
+    let mut content = CourseContent::new();
+    content.insert(renamed.clone(), vec![lecture, note("Outline", 1, "text")]);
+    let (plan, mut links) = plan_for(&base, &content);
+    assert_eq!(plan.queue.len(), 0);
+    let mut summary = Summary::default();
+    let mut dedup = dedup::Dedup::load(&base).unwrap();
+    execute_moves(&plan.moves, &base, &mut links, &mut dedup, &mut summary);
+    clean_old_course_dirs(&plan.moves, &base, &plan.course_dirs);
+    write_descriptions(&plan.descriptions, &mut links, &mut summary);
+    let new_dir = course_dir(&base, &renamed);
+    assert!(new_dir.join(sorting::DESCRIPTIONS).join("Outline.txt").exists());
+    assert!(new_dir.join("Lectures").join("Lecture 1.pdf").exists());
+    assert!(!course_dir(&base, &old).exists(), "old folder left behind");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn content_disposition_names() {
+    assert_eq!(disposition_filename(r#"attachment; filename="a;b.pdf""#).as_deref(), Some("a;b.pdf"));
+    assert_eq!(
+        disposition_filename(r#"attachment; filename="fallback.pdf"; filename*=UTF-8''L%C3%A9cture%205.pptx"#).as_deref(),
+        Some("Lécture 5.pptx")
+    );
+    assert_eq!(disposition_filename("inline; filename=plain.docx").as_deref(), Some("plain.docx"));
+    assert_eq!(disposition_extension(Some(r#"attachment; filename="x.exe""#)), None);
+    assert_eq!(disposition_extension(Some(r#"attachment; filename="Lecture.pdf.lnk""#)), None);
+    assert_eq!(disposition_extension(Some(r#"attachment; filename="family.pl""#)).as_deref(), Some("pl"));
+}
+
+#[test]
+fn retry_after_in_seconds_or_as_a_date() {
+    let now = std::time::UNIX_EPOCH + Duration::from_secs(1_793_000_000);
+    assert_eq!(parse_retry_after("120", now), Some(120));
+    // 1_793_000_030 seconds after 1970.
+    assert_eq!(parse_retry_after("Mon, 26 Oct 2026 07:33:50 GMT", now), Some(30));
+    assert_eq!(parse_retry_after("Mon, 26 Oct 2020 07:33:50 GMT", now), Some(0));
+    assert_eq!(parse_retry_after("soon", now), None);
+}
+
+#[test]
+fn links_are_made_absolute_against_the_cms_site() {
+    assert_eq!(absolute_url("https://cms.giu-uni.de/base", "/Uploads/a.pdf"), "https://cms.giu-uni.de/Uploads/a.pdf");
+    // A plain-http link to the CMS is fetched over https; other sites keep theirs.
+    assert_eq!(absolute_url(ORIGIN, "http://cms.giu-uni.de/Uploads/a.pdf"), "https://cms.giu-uni.de/Uploads/a.pdf");
+    assert_eq!(absolute_url(ORIGIN, "http://example.org/a.pdf"), "http://example.org/a.pdf");
+}
+
+#[test]
+fn script_links_and_code_names() {
+    assert!(is_script_link("/dl.aspx?id=5"));
+    assert!(is_script_link("/run.py?id=3"));
+    assert!(!is_script_link("/Uploads/main.py"));
+    assert!(!is_script_link("/Uploads/family.pl"));
+    // Source files keep their exact name.
+    let item = |title: &str, link: &str| {
+        let mut i = DownloadableItem::new(course("Winter 2026"), file(title, link));
+        i.url = absolute_url(ORIGIN, link);
+        i.path(Path::new("out")).unwrap().file_name().unwrap().to_string_lossy().into_owned()
+    };
+    assert_eq!(item("linked_list", "/Uploads/linked_list.h"), "linked_list.h");
+    assert_eq!(item("utils", "/Uploads/utils.py"), "utils.py");
+    assert_eq!(item("composites", "/Uploads/c.pdf"), "Composites.pdf");
+}
+
+#[test]
+fn reserved_names_stay_within_the_limit_and_joiners_stay() {
+    let long = format!("con.{}", "x".repeat(99));
+    assert!(sanitize_component(&long, 60).encode_utf16().count() <= 60);
+    assert!(sanitize_component(&long, 60).starts_with('_'));
+    assert_eq!(sanitize_component("a\u{200d}b", 20), "a\u{200d}b");
+}
+
+#[test]
+fn size_limit_defaults_and_zero_means_none() {
+    assert_eq!(size_limit(None), Some(DEFAULT_MAX_FILE_SIZE));
+    assert_eq!(size_limit(Some(0)), None);
+    assert_eq!(size_limit(Some(5)), Some(5));
+}
+
+#[test]
+fn a_kept_name_moved_by_a_rename_stays_tracked() {
+    let base = test_dir("dedup-prune");
+    let dir = base.join(SE).join("Lectures");
+    fs::create_dir_all(&dir).unwrap();
+    let mut d = dedup::Dedup::load(&base).unwrap();
+    let course = base.join(SE);
+    fs::write(dir.join("A.pdf"), b"same").unwrap();
+    d.check(&course, &dir.join("A.pdf"), 0).unwrap();
+    fs::write(dir.join("B.pdf"), b"same").unwrap();
+    d.check(&course, &dir.join("B.pdf"), 1).unwrap();
+    assert!(d.is_skipped(&dir.join("B.pdf")));
+    // The kept file is deleted: the entry goes.
+    fs::remove_file(dir.join("A.pdf")).unwrap();
+    d.prune().unwrap();
+    let text = fs::read_to_string(base.join(dedup::MANIFEST)).unwrap_or_default();
+    assert!(!text.contains("B.pdf"), "{text}");
+    let _ = fs::remove_dir_all(&base);
 }

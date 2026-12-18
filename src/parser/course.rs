@@ -35,58 +35,67 @@ where
 /// usually means the layout changed or the login didn't actually work.
 pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
     let table_selector = Selector::parse(&format!("#{COURSES_TABLE_ID}"))?;
-    let row_selector = Selector::parse(&format!("#{COURSES_TABLE_ID} > tbody > tr"))?;
-    let cell_selector = Selector::parse("td")?;
+    let row_selector = Selector::parse(&format!(
+        "#{COURSES_TABLE_ID} > tbody > tr, #{COURSES_TABLE_ID} > thead > tr, #{COURSES_TABLE_ID} > tr"
+    ))?;
+    let checkbox_selector = Selector::parse("input[type=checkbox]")?;
 
     if document.select(&table_selector).next().is_none() {
         return Err(Error::CourseListNotFound);
     }
 
     // Columns are found by their header names, so an added or removed column
-    // doesn't shift them; without headers the usual order is assumed.
-    let header_selector = Selector::parse("th")?;
+    // doesn't shift them; only a table without headers is read by position.
     let mut columns = Columns::default();
-    if let Some(header) = document
-        .select(&row_selector)
-        .find(|r| r.select(&header_selector).next().is_some())
-    {
-        let names: Vec<String> = header
-            .select(&header_selector)
-            .map(|h| collapse_ws(&h.text().collect::<String>()).to_ascii_lowercase())
+    if let Some(header) = document.select(&row_selector).find(|r| !cells_of(*r, "th").is_empty()) {
+        let names: Vec<String> = cells_of(header, "th")
+            .iter()
+            .map(|h| {
+                collapse_ws(&h.text().collect::<String>())
+                    .to_ascii_lowercase()
+                    .replace([' ', '_', '-'], "")
+            })
             .collect();
         let find = |want: &[&str]| names.iter().position(|n| want.contains(&n.as_str()));
-        if let (Some(course_id), Some(season_id)) = (find(&["id", "course id"]), find(&["seasonid", "season id"])) {
-            columns = Columns {
-                title: find(&["name", "course", "course name"]).unwrap_or(1),
-                active: find(&["active", "status"]),
-                season: find(&["season", "semester"]),
-                course_id,
-                season_id,
-            };
-        }
+        let (Some(course_id), Some(season_id)) = (find(&["id", "courseid"]), find(&["seasonid"])) else {
+            return Err(Error::CourseColumnsUnknown(names.join(", ")));
+        };
+        columns = Columns {
+            title: find(&["name", "course", "coursename", "title"]).unwrap_or(1),
+            active: find(&["active", "status", "isactive"]),
+            season: find(&["season", "semester", "seasonname"]),
+            course_id,
+            season_id,
+        };
     }
+    let needed = [Some(columns.title), Some(columns.course_id), Some(columns.season_id)]
+        .into_iter()
+        .flatten()
+        .max()
+        .unwrap_or(0)
+        + 1;
 
     let mut courses_list = Vec::new();
     let mut data_rows = 0;
     for row in document.select(&row_selector) {
-        let cells: Vec<_> = row.select(&cell_selector).collect();
-        if cells.is_empty() {
-            continue; // the header row
+        let cells = cells_of(row, "td");
+        // The header row, and pager rows (a single cell spanning the table).
+        if cells.len() < 2 {
+            continue;
         }
         data_rows += 1;
+        if cells.len() < needed {
+            continue;
+        }
 
         let title = cells.get(columns.title).copied();
         let active = columns.active.and_then(|i| cells.get(i).copied());
         let season = columns.season.and_then(|i| cells.get(i).copied());
 
-        let course_id = cells.get(columns.course_id).copied();
-        let season_id = cells.get(columns.season_id).copied();
+        let course_id = cells[columns.course_id];
+        let season_id = cells[columns.season_id];
 
-        let (Some(course_id), Some(season_id)) = (course_id, season_id) else {
-            continue;
-        };
-
-        // Skip rows (headers, pagers) whose ID cells aren't numbers.
+        // Skip rows whose ID cells aren't numbers.
         let (Ok(course_id), Ok(season_id)) = (
             collapse_ws(&course_id.text().collect::<String>()).parse(),
             collapse_ws(&season_id.text().collect::<String>()).parse(),
@@ -115,9 +124,13 @@ pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
         }
 
         if let Some(active) = active {
-            course_builder.is_active(
-                collapse_ws(&active.text().collect::<String>()).eq_ignore_ascii_case("active"),
-            );
+            // Text ("Active", "True") or a ticked checkbox.
+            let text = collapse_ws(&active.text().collect::<String>()).to_ascii_lowercase();
+            let ticked = active
+                .select(&checkbox_selector)
+                .next()
+                .is_some_and(|c| c.value().attr("checked").is_some());
+            course_builder.is_active(ticked || matches!(text.as_str(), "active" | "true" | "yes" | "1"));
         }
 
         if let Some(season) = season {
@@ -127,12 +140,21 @@ pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
         courses_list.push(course_builder.build());
     }
 
-    // Rows that are all unreadable mean the layout changed, not that you have no
-    // courses. (A pager row alone is not worth an error.)
-    if courses_list.is_empty() && data_rows > 1 {
+    // Course rows that are all unreadable mean the layout changed, not that you
+    // have no courses.
+    if courses_list.is_empty() && data_rows > 0 {
         return Err(Error::CourseRowsUnreadable(data_rows));
     }
     Ok(courses_list)
+}
+
+/// Only a row's own cells: a pager row holds a nested table whose cells must not be
+/// read as columns.
+fn cells_of<'a>(row: scraper::ElementRef<'a>, tag: &str) -> Vec<scraper::ElementRef<'a>> {
+    row.children()
+        .filter_map(scraper::ElementRef::wrap)
+        .filter(|c| c.value().name().eq_ignore_ascii_case(tag))
+        .collect()
 }
 
 /// Positions of the course table's columns.

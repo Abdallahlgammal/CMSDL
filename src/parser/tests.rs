@@ -74,6 +74,7 @@ fn parses_every_content_card() {
             "Sheet One & Notes",
             "Broken Card",
             "Lab Manual Part A",
+            "Weekly notes",
         ]
     );
     // A card without a "(Type)" label is still an item, of type Other.
@@ -94,6 +95,7 @@ fn content_types() {
             ContentType::Exercise,
             ContentType::Other,
             ContentType::LabManual,
+            ContentType::Other,
         ]
     );
 }
@@ -135,6 +137,7 @@ fn download_links_including_hidden_vod_anchor() {
             Some("/Uploads/00/1000/2000/broken.pdf"),
             // anchor with other classes, found through a#download
             Some("/Uploads/00/1000/2000/lab_a.pdf"),
+            None,
         ]
     );
 }
@@ -220,8 +223,8 @@ fn only_a_spaced_card_number_is_removed() {
 }
 
 #[test]
-fn items_in_unrecognised_cards_are_counted_as_skipped() {
-    // The CMS renamed the card class: the item is not silently lost.
+fn items_in_renamed_cards_are_still_read() {
+    // The CMS renamed the card class: the item is still found by its title.
     let doc = Html::parse_document(
         r#"<div class="card mb-5 weeksdata">
              <div class="card mb-3"><div class="card-body">
@@ -231,8 +234,9 @@ fn items_in_unrecognised_cards_are_counted_as_skipped() {
            </div>"#,
     );
     let page = parse_content(&doc).unwrap();
-    assert!(page.items.is_empty());
-    assert_eq!(page.skipped_cards, 1);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].download_link.as_deref(), Some("/a.pdf"));
+    assert_eq!(page.skipped_cards, 0);
 }
 
 #[test]
@@ -330,4 +334,197 @@ fn unreadable_course_rows_are_an_error_not_an_empty_list() {
         </table>"#;
     let err = parse_courses(&Html::parse_document(html)).unwrap_err();
     assert!(matches!(err, Error::CourseRowsUnreadable(2)), "{err}");
+}
+
+fn courses_table(rows: &str) -> String {
+    format!(r#"<table id="ContentPlaceHolderright_ContentPlaceHoldercontent_GridViewcourses">{rows}</table>"#)
+}
+
+#[test]
+fn unknown_course_id_headers_are_an_error_not_a_guess() {
+    let html = courses_table(
+        "<tr><th>Name</th><th>Active</th><th>Season</th><th>Credits</th><th>CourseNo</th><th>Term</th></tr>
+         <tr><td>(|A|) Alpha (101)</td><td>Active</td><td>W</td><td>6</td><td>101</td><td>70</td></tr>",
+    );
+    let err = parse_courses(&Html::parse_document(&html)).unwrap_err();
+    assert!(matches!(err, Error::CourseColumnsUnknown(_)), "{err}");
+    // Spaces and underscores in header names don't matter.
+    let html = courses_table(
+        "<thead><tr><th></th><th>Course Name</th><th>Credits</th><th>Course_ID</th><th>Season Id</th></tr></thead>
+         <tbody><tr><td></td><td>(|A|) Alpha (101)</td><td>6</td><td>101</td><td>70</td></tr></tbody>",
+    );
+    let courses = parse_courses(&Html::parse_document(&html)).unwrap();
+    assert_eq!((courses[0].course_id, courses[0].season_id, courses[0].title.as_str()), (101, 70, "Alpha"));
+}
+
+#[test]
+fn a_single_unreadable_course_row_is_an_error() {
+    let html = courses_table("<tr><td>(|A|) One</td><td>Active</td></tr>");
+    assert!(matches!(
+        parse_courses(&Html::parse_document(&html)),
+        Err(Error::CourseRowsUnreadable(1))
+    ));
+}
+
+#[test]
+fn a_pager_row_is_not_a_course() {
+    let pager: String = (1..=7).map(|n| format!("<td>{n}</td>")).collect();
+    let html = courses_table(&format!(
+        "<tr><td></td><td>(|A|) Alpha (101)</td><td>Active</td><td>W</td><td>101</td><td>70</td></tr>
+         <tr><td colspan=6><table><tr>{pager}</tr></table></td></tr>"
+    ));
+    let courses = parse_courses(&Html::parse_document(&html)).unwrap();
+    assert_eq!(courses.len(), 1);
+}
+
+#[test]
+fn a_ticked_active_checkbox_counts_as_active() {
+    let html = courses_table(
+        "<tr><td></td><td>(|A|) Alpha (101)</td><td><input type=checkbox checked disabled></td><td>W</td><td>101</td><td>70</td></tr>
+         <tr><td></td><td>(|B|) Beta (102)</td><td><input type=checkbox disabled></td><td>W</td><td>102</td><td>70</td></tr>",
+    );
+    let courses = parse_courses(&Html::parse_document(&html)).unwrap();
+    assert!(courses[0].is_active);
+    assert!(!courses[1].is_active);
+}
+
+#[test]
+fn a_course_page_with_nothing_posted_is_empty_not_an_error() {
+    let doc = Html::parse_document(
+        r#"<form method="post" action="./CourseViewStn.aspx?id=1&amp;sid=2" id="form1"><p>No content</p></form>"#,
+    );
+    assert_eq!(parse_content(&doc).unwrap().items.len(), 0);
+}
+
+#[test]
+fn nested_items_keep_their_own_links() {
+    let doc = Html::parse_document(
+        r#"<div class="card mb-5 weeksdata">
+             <div class="card mb-4"><div class="card-body">
+               <div id="content1"><strong>Outer</strong> (Lecture Slides)</div><div></div>
+               <div class="card mb-4"><div class="card-body">
+                 <div id="content2"><strong>Inner</strong> (Exercise)</div><div></div>
+                 <div><a id="download" href="/inner.pdf">D</a></div>
+               </div></div>
+               <div><a id="download" href="/outer.pdf">D</a></div>
+             </div></div>
+           </div>"#,
+    );
+    let page = parse_content(&doc).unwrap();
+    let got: Vec<(&str, Option<&str>)> =
+        page.items.iter().map(|c| (c.title.as_str(), c.download_link.as_deref())).collect();
+    assert_eq!(got, [("Outer", Some("/outer.pdf")), ("Inner", Some("/inner.pdf"))]);
+    assert_eq!(page.skipped_cards, 0);
+}
+
+#[test]
+fn links_in_an_untitled_inner_box_belong_to_the_item() {
+    let doc = Html::parse_document(
+        r#"<div class="card mb-5 weeksdata">
+             <div class="card mb-4"><div class="card-body">
+               <div id="content1"><strong>Notes</strong> (Lecture Slides)</div><div></div>
+               <div class="card mb-4"><a id="download" href="/n.pdf">D</a></div>
+             </div></div>
+           </div>"#,
+    );
+    let page = parse_content(&doc).unwrap();
+    assert_eq!(page.items[0].download_link.as_deref(), Some("/n.pdf"));
+    assert_eq!(page.skipped_cards, 0, "no false warning");
+}
+
+#[test]
+fn a_second_file_in_a_card_is_its_own_item() {
+    let html = one_card(
+        "<strong>Sheet</strong> (Exercise)",
+        r#"<a id="download" href="/a.pdf">D</a><a id="download" href="/b.pdf">D</a><input class="vodbutton" data-url="/a.pdf">"#,
+    );
+    let page = parse_content(&Html::parse_document(&html)).unwrap();
+    let got: Vec<(&str, Option<&str>)> =
+        page.items.iter().map(|c| (c.title.as_str(), c.download_link.as_deref())).collect();
+    assert_eq!(got, [("Sheet", Some("/a.pdf")), ("Sheet (file 2)", Some("/b.pdf"))]);
+}
+
+#[test]
+fn a_wrapped_title_is_read_once() {
+    let doc = Html::parse_document(
+        r#"<div class="card mb-5 weeksdata">
+             <div class="card mb-4"><div class="card-body"><div class="row">
+               <div id="content1"><strong>Notes</strong> (Lecture Slides)</div></div>
+               <div><a id="download" href="/n.pdf">D</a></div>
+             </div></div>
+           </div>"#,
+    );
+    let page = parse_content(&doc).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.skipped_cards, 0);
+}
+
+#[test]
+fn bold_markup_variants() {
+    // An empty or number-only <strong> is not the title.
+    assert_eq!(title_of("<strong></strong>Lecture One (Lecture Slides)"), ("Lecture One".into(), ContentType::LectureSlides));
+    assert_eq!(title_of("<strong>2</strong> - Lecture Two (Lecture Slides)"), ("Lecture Two".into(), ContentType::LectureSlides));
+    // Several bold parts are joined.
+    assert_eq!(
+        title_of("<strong>3 -</strong> <strong>Lecture Three</strong> (Lecture Slides)"),
+        ("Lecture Three".into(), ContentType::LectureSlides)
+    );
+    // The type is the bracket after the bold part, not an earlier one.
+    assert_eq!(
+        title_of("<span>Notes (Exam)</span> <strong>Notes</strong> (Lecture Slides)"),
+        ("Notes".into(), ContentType::LectureSlides)
+    );
+    // A nested bracket is read whole when that names a type.
+    assert_eq!(title_of("<strong>Lab (2)</strong> (Exam (Solution))"), ("Lab (2)".into(), ContentType::ExamSolution));
+}
+
+#[test]
+fn other_dashes_after_the_card_number() {
+    assert_eq!(title_of("3 – Lecture (Lecture Slides)").0, "Lecture");
+    assert_eq!(title_of("3 -Lecture (Lecture Slides)").0, "Lecture");
+    assert_eq!(title_of("10-15 Minute Talk (Assignment)").0, "10-15 Minute Talk");
+}
+
+#[test]
+fn arabic_direction_marks_are_removed() {
+    assert_eq!(
+        title_of("\u{200f}<strong>\u{200f}3 - محاضرة</strong> (Lecture slides\u{200e})"),
+        ("محاضرة".into(), ContentType::LectureSlides)
+    );
+    // Zero-width non-joiners (Persian) stay.
+    assert_eq!(title_of("<strong>می\u{200c}خواهم</strong>").0, "می\u{200c}خواهم");
+}
+
+#[test]
+fn the_button_row_is_not_a_description() {
+    let doc = Html::parse_document(
+        r#"<div class="card mb-5 weeksdata"><div class="card mb-4"><div class="card-body">
+             <div id="content1"><strong>Notes</strong> (Lecture Slides)</div>
+             <div><a id="download" href="/n.pdf">Download Content</a></div>
+           </div></div></div>"#,
+    );
+    assert_eq!(parse_content(&doc).unwrap().items[0].description, None);
+}
+
+#[test]
+fn week_descriptions_and_announcements_become_one_note() {
+    let doc = Html::parse_document(
+        r#"<div class="card mb-5 weeksdata"><div class="card-header"><h2 class="text-big">Week: 2026-11-11</h2></div>
+             <div class="p-3">
+               <div style="display:none;"><div><strong>Announcement</strong></div><p class="m-2 p2"></p></div>
+               <div><div><strong>Description</strong></div><p class="m-2 p2">Lecture 5 and Tutorial 4</p></div>
+               <div><strong><span>Content</span></strong>
+                 <div class="card mb-4"><div class="card-body"><div id="content1"><strong>L5</strong> (Lecture Slides)</div><div></div>
+                 <div><a id="download" href="/l5.pdf">D</a></div></div></div>
+               </div>
+             </div></div>"#,
+    );
+    let page = parse_content(&doc).unwrap();
+    let note = page.items.iter().find(|c| c.title == "Weekly notes").unwrap();
+    assert_eq!(
+        note.description.as_deref(),
+        Some("Week: 2026-11-11\nDescription:\nLecture 5 and Tutorial 4")
+    );
+    assert_eq!(note.download_link, None);
+    assert_eq!(page.items[0].content_id, Some(1));
 }

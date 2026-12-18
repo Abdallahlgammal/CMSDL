@@ -41,7 +41,7 @@ pub enum Error {
     InvalidPath,
 
     #[error(
-        "{what} is missing in {}; add it there or pass {flag} (cannot prompt: input is not a terminal)",
+        "{what} is missing in {}; add it there or pass {flag} (cannot prompt: input or error output is not a terminal)",
         path.display()
     )]
     Missing {
@@ -65,7 +65,7 @@ pub enum Error {
     ShortPasswordPrompt,
 
     #[error(
-        "username '{username}' differs from the one in {} but no password was given; pass -p with the password for '{username}' (cannot prompt: input is not a terminal)",
+        "username '{username}' differs from the one in {} but no password was given; pass -p with the password for '{username}' (cannot prompt: input or error output is not a terminal)",
         path.display()
     )]
     NewUserNeedsPassword { username: String, path: PathBuf },

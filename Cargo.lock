@@ -142,6 +142,7 @@ dependencies = [
  "clap",
  "curl",
  "dialoguer",
+ "ego-tree",
  "indicatif",
  "regex",
  "scraper",
@@ -150,6 +151,7 @@ dependencies = [
  "thiserror",
  "toml",
  "toml_edit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

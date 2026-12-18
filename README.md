@@ -149,7 +149,7 @@ interactive_filtering = false
 # Files downloaded at the same time. Default: 3, at most 8
 max_concurrency = 3
 
-# Largest file to download, in bytes. Default: no limit.
+# Largest file to download, in bytes. Default: 2 GB; 0 means no limit.
 # Larger files are listed as "not available" in the summary.
 max_file_size = 104857600  # 100 MB
 
@@ -164,7 +164,7 @@ save_path = "/path/to/downloads"
 | `general_options.interactive_filtering` | No | false | Show the course list before downloading |
 | `download_options.save_path` | Yes | | Folder where all content is saved |
 | `download_options.max_concurrency` | No | 3 | Number of files downloaded at the same time (at most 8) |
-| `download_options.max_file_size` | No | none | Files larger than this many bytes are not downloaded |
+| `download_options.max_file_size` | No | 2 GB | Files larger than this many bytes are not downloaded (0 = no limit) |
 
 On Windows, write paths with doubled backslashes or forward slashes:
 `save_path = "C:\\Users\\JohnDoe\\Downloads\\GIU"` or `save_path = "C:/Users/JohnDoe/Downloads/GIU"`.
@@ -192,13 +192,19 @@ Arabic (Folien, Klausur, Kapitel, محاضرة, واجب, الشيت, ...) are r
 sheets go to Supplementary Notes. "Solution" counts as an answer key only next to a
 document word or number ("Sheet 3 Solution", "Solution 2"), so "Pharmaceutical Solutions"
 or "Lab 1 - Preparation of Solutions" stay with lectures and labs. When the CMS label is
-specific (lecture slides, lab manual...), weak title words like "instructions", "sample"
-or "forms" don't override it. Rules live in `src/downloader/sorting.rs`.
+specific (lecture slides, lab manual...), weak title words like "instructions", "sample",
+"examples" or "forms" don't override it, and "Tutorial on …" or "Exercises for …" in a file
+labelled as a lecture stays a lecture. A title ending in "Grades", "Marks", "Results" or
+"Groups" goes to Course Info ("Assignment 4 Grades"). A CMS label the tool doesn't know
+becomes a folder of that name. Rules live in `src/downloader/sorting.rs`.
 
 Other folders and files in a course folder:
 - `Descriptions/` - the text of CMS items (announcements, and notes attached to files),
-  rewritten when the text on the CMS changes. A file there that the tool didn't write
-  (your own notes) is never overwritten; the CMS text gets a ` (2)` name instead.
+  rewritten when the text on the CMS changes. Each week's description and announcement
+  are collected in `Weekly notes.txt`. A file there that the tool didn't write (your own
+  notes) is never overwritten; the CMS text gets a ` (2)` name instead. If you edit a
+  note the tool wrote, your version is kept and newer CMS text goes to
+  `<name> (CMS).txt`.
 - `Videos.txt` - links to the course's videos (CMS videos and YouTube/Vimeo links),
   which are not downloaded. If you already have a `Videos.txt` of your own, the list goes
   to `Videos (CMS).txt`.
@@ -208,9 +214,11 @@ counted the way Windows counts them) for Explorer and Office to open them. Long 
 keep their start and end ("… Part 2"), so names that differ only at the end stay
 different. Invisible characters (zero-width and text-direction marks) are removed. If
 your save folder is so deep that some paths still go over Windows' 260-character limit,
-the summary warns you. Items with the same name get ` (2)`, ` (3)`… suffixes.
+the summary warns you. Items with the same name get ` (2)`, ` (3)`… suffixes. An item with
+several files gets one entry per file (`Lab 2 (file 2).zip`). Source-code files
+(`.py`, `.java`, `.c`, ...) keep their exact name, including underscores and case.
 
-Downloads are written to a `<name>.cmsdl-part` file first, so a failed download leaves
+Downloads are written to a `<name>.cmsdl-part` file first (state files to `*.cmsdl-tmp`), so a failed download leaves
 nothing half-written behind; such files left by a run that was killed are deleted at the
 start of the next run. Other programs' `.part` files are never touched. A finished
 download never replaces a file that appeared at its name during the run.
@@ -218,19 +226,24 @@ download never replaces a file that appeared at its name during the run.
 A download that turns out to be a web page (for example the CMS login page served in
 place of a PDF) is rejected and reported as failed, not saved as a broken file. Files
 from download scripts (`download.aspx?id=…`) are named after what the server sends
-(`Week 3.pdf`, not `Week 3.aspx`). An empty file is not saved; it is listed as not
-available and tried again next run.
+(`Week 3.pdf`, not `Week 3.aspx`); when the server gives no name or type, the file's
+first bytes decide. An empty file is not saved; it is listed as not available and tried
+again next run. A download whose size wasn't announced and that ends cut off (a PDF or
+Office file missing its end) is reported as failed. Each file may take up to 3 hours.
 
 Links to other sites (Google Drive, OneDrive, ...) are fetched without your CMS login: your
 username and password are only ever sent to the CMS itself. If such a link opens a web
 page rather than a file, it is listed as not available with the link to open in a
-browser.
+browser. Files from other sites are marked as downloaded from the internet, so Windows
+and Office open them with the usual protections.
 
 ### Keeping the folder in sync
 The tool remembers which CMS upload each file came from, in `.cmsdl-links.tsv` in the
 save folder, together with the course each file belongs to. The list is saved regularly
 during a run; files saved by a run that was interrupted (closed window, power cut) are
-recognised by name next time, so nothing is downloaded twice. If the list exists but
+recognised by name next time, so nothing is downloaded twice (`.cmsdl-running` marks a
+run that didn't finish). Outside that case, a file of yours that happens to have the
+name the CMS file would get is left alone and the CMS file is saved next to it. If the list exists but
 can't be read, the run stops instead of starting over; damaged lines are skipped with a
 warning and the original is kept as `.cmsdl-links.tsv.bak`. That lets it:
 - **Save new versions**: when a professor replaces a file, the new version is saved
@@ -264,9 +277,11 @@ released automatically when the run ends, even if it crashes).
 ### Retries and summary
 Network hiccups (dropped connections, timeouts, HTTP 408/429/5xx) are retried, up to 3
 attempts per file in total; a busy server's "retry after" hint is respected (up to a
-minute). If the CMS itself refuses 3 files in a row with HTTP 401, the
-login is taken to have stopped working (refusals from other sites don't count) and the remaining files are not tried; they are
-all listed as failed, nothing is dropped silently. At the end a summary shows what was
+minute). If the CMS itself refuses 3 files in a row with HTTP 401, the tool checks
+whether your login still opens the CMS home page. If it does, those files are just
+locked and the run goes on; if not, the login has stopped working (refusals from other
+sites don't count) and the remaining files are not tried; they are all listed as
+failed, nothing is dropped silently. At the end a summary shows what was
 downloaded, updated, moved, already up to date, skipped as duplicates and failed, plus
 any warnings.
 
@@ -314,15 +329,18 @@ for another open terminal or a scheduled task).
 ### "Could not find the course list", "could not read any of its rows" / files missing
 GIU may have changed the CMS page layout. Save the pages the tool fetches and inspect them:
 ```powershell
-$env:CMSDL_DUMP_DIR = "cms_dump"; cms_dl
+$env:CMSDL_DUMP_DIR = "cms_dump"; cms_dl; Remove-Item Env:CMSDL_DUMP_DIR
 ```
+(The last part switches saving off again, so later runs in that window don't keep
+saving pages.)
 The saved pages contain your name and course data; don't share them publicly.
 
 ### Testing against another server
 `CMSDL_BASE_URL` points the tool at another address (used for testing with a local mock
-server). Your password is sent to that address, so only `https://` addresses, or `http://`
-on `localhost`/`127.0.0.1`/`[::1]`, are accepted, without a user name, password, query or
-`#` part. Any other value is ignored with a warning and the real CMS is used.
+server). Your password is sent to that address, so only `http://` or `https://` on this
+computer (`localhost`, `127.0.0.1`, `[::1]`) is accepted, without a user name, password,
+query or `#` part. Any other value stops the run with an error; the real CMS is never
+used in its place.
 
 ## Development
 

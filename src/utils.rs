@@ -5,9 +5,22 @@ use std::{
 
 use super::parser::Course;
 
+/// Whether `path_str` can name a folder: no control characters, and on Windows none
+/// of `< > " | ? *` and no `:` except after a drive letter.
 pub fn is_valid_path(path_str: &str) -> bool {
-    if path_str.contains('\0') {
+    if path_str.chars().any(char::is_control) {
         return false;
+    }
+    if cfg!(windows) {
+        let rest = match path_str.as_bytes() {
+            [d, b':', ..] if d.is_ascii_alphabetic() => &path_str[2..],
+            _ => path_str,
+        };
+        // "\?\" long-path prefixes are left alone.
+        let rest = rest.strip_prefix(r"\?\").unwrap_or(rest);
+        if rest.chars().any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*' | ':')) {
+            return false;
+        }
     }
 
     let path = Path::new(path_str);

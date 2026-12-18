@@ -11,42 +11,47 @@ pub mod error;
 
 const CMS_BASE_URL: &str = "https://cms.giu-uni.de/";
 
+/// Where requests go when `CMSDL_BASE_URL` was set to an address that isn't allowed:
+/// nowhere, so neither the real CMS nor another host ever gets the login by mistake.
+/// [`check_base_url`] stops the run before this is used.
+const REFUSED_BASE_URL: &str = "http://refused.invalid/";
+
 /// The CMS address. `CMSDL_BASE_URL` overrides it, which the end-to-end tests use to
-/// point the tool at a local mock server. The override is only honoured for `https://`
-/// URLs, or `http://` on the local machine, so credentials never travel over plain
-/// HTTP to another host; otherwise a warning is printed once and the real CMS is used.
+/// point the tool at a local mock server. Only an address on this computer
+/// (`localhost`, `127.0.0.1`, `[::1]`) is accepted, so the login can't be sent to
+/// another host by changing the environment.
 pub fn base_url() -> String {
-    static BASE_URL: OnceLock<String> = OnceLock::new();
-    BASE_URL
-        .get_or_init(|| {
-            let override_url = std::env::var("CMSDL_BASE_URL").ok();
-            let (url, warning) = resolve_base_url(override_url.as_deref());
-            if let Some(warning) = warning {
-                eprintln!("warning: {warning}");
-            }
-            url
-        })
-        .clone()
+    resolved_base_url().clone().unwrap_or_else(|_| REFUSED_BASE_URL.to_string())
 }
 
-/// Picks the CMS address from an optional override; returns the address and, when
-/// the override had to be ignored, a warning explaining why.
-fn resolve_base_url(override_url: Option<&str>) -> (String, Option<String>) {
+/// Fails when `CMSDL_BASE_URL` is set to an address that isn't allowed. Called before
+/// logging in, so the run stops instead of falling back to the real CMS.
+pub fn check_base_url() -> Result<(), String> {
+    resolved_base_url().clone().map(|_| ())
+}
+
+fn resolved_base_url() -> &'static Result<String, String> {
+    static BASE_URL: OnceLock<Result<String, String>> = OnceLock::new();
+    BASE_URL.get_or_init(|| resolve_base_url(std::env::var("CMSDL_BASE_URL").ok().as_deref()))
+}
+
+/// Picks the CMS address from an optional override, or explains why the override
+/// can't be used.
+fn resolve_base_url(override_url: Option<&str>) -> Result<String, String> {
     let Some(url) = override_url.map(str::trim).filter(|u| !u.is_empty()) else {
-        return (CMS_BASE_URL.to_string(), None);
+        return Ok(CMS_BASE_URL.to_string());
     };
 
     if is_allowed_override(url) {
-        (format!("{}/", url.trim_end_matches('/')), None)
+        Ok(format!("{}/", url.trim_end_matches('/')))
     } else {
         // Never echo a user name or password that was put in the address.
         let shown = if url.contains('@') { "(an address containing '@')" } else { url };
-        (
-            CMS_BASE_URL.to_string(),
-            Some(format!(
-                "ignoring CMSDL_BASE_URL={shown}: only https:// URLs (or http:// on localhost) without a user name, password, query or fragment are allowed, so your password is never sent unencrypted; using {CMS_BASE_URL}"
-            )),
-        )
+        Err(format!(
+            "CMSDL_BASE_URL={shown} is not allowed: it may only point at this computer \
+             (http:// or https:// with localhost, 127.0.0.1 or [::1]), without a user name, \
+             password, query or fragment. Remove it to use the real CMS"
+        ))
     }
 }
 
@@ -57,16 +62,12 @@ fn is_allowed_override(url: &str) -> bool {
         return false;
     }
     let lower = url.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("https://") {
-        return !rest.is_empty();
-    }
-    let Some(rest) = lower.strip_prefix("http://") else {
+    let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else {
         return false;
     };
 
-    // Authority = up to the first '/', '?' or '#'; drop any userinfo.
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or("");
+    // Authority = up to the first '/'.
+    let host_port = rest.split('/').next().unwrap_or("");
     let host = if host_port.starts_with('[') {
         // IPv6 literal: keep the brackets, drop the port.
         match host_port.find(']') {
@@ -128,18 +129,24 @@ impl AuthenticatedClient {
         self.handle.url(url)?;
 
         let mut response_data = Vec::new();
-        {
+        let mut too_large = false;
+        let result = {
             let mut transfer = self.handle.transfer();
             transfer.write_function(|data| {
                 // A CMS page is far smaller; anything bigger is not a page.
                 if response_data.len() + data.len() > MAX_PAGE_BYTES {
+                    too_large = true;
                     return Ok(0);
                 }
                 response_data.extend_from_slice(data);
                 Ok(data.len())
             })?;
-            transfer.perform()?;
+            transfer.perform()
+        };
+        if too_large {
+            return Err(error::Error::PageTooLarge(url.to_string()));
         }
+        result?;
 
         let status = self.handle.response_code().unwrap_or(0);
         let body = String::from_utf8_lossy(&response_data).into_owned();
@@ -209,50 +216,38 @@ impl GetHtmlExt for Course {
 mod tests {
     use super::{CMS_BASE_URL, resolve_base_url};
 
-    fn accepted(url: &str) -> bool {
-        let (resolved, warning) = resolve_base_url(Some(url));
-        resolved != CMS_BASE_URL && warning.is_none()
-    }
-
     #[test]
     fn base_url_defaults_without_override() {
-        assert_eq!(resolve_base_url(None), (CMS_BASE_URL.to_string(), None));
-        assert_eq!(
-            resolve_base_url(Some("  ")),
-            (CMS_BASE_URL.to_string(), None)
-        );
+        assert_eq!(resolve_base_url(None), Ok(CMS_BASE_URL.to_string()));
+        assert_eq!(resolve_base_url(Some("  ")), Ok(CMS_BASE_URL.to_string()));
     }
 
     #[test]
-    fn base_url_accepts_https_and_local_http() {
-        assert_eq!(
-            resolve_base_url(Some("https://mirror.example.org/cms//")).0,
-            "https://mirror.example.org/cms/"
-        );
-        assert!(accepted("http://localhost:8080"));
-        assert!(accepted("http://127.0.0.1:3000/"));
-        assert!(accepted("http://[::1]:9000/path"));
-        assert!(accepted("HTTP://LOCALHOST"));
+    fn base_url_accepts_this_computer_only() {
+        assert_eq!(resolve_base_url(Some("http://127.0.0.1:3000//")).unwrap(), "http://127.0.0.1:3000/");
+        for url in ["http://localhost:8080", "https://localhost", "http://[::1]:9000/path", "HTTP://LOCALHOST"] {
+            assert!(resolve_base_url(Some(url)).is_ok(), "{url}");
+        }
     }
 
     #[test]
-    fn base_url_rejects_plain_http_to_other_hosts() {
+    fn base_url_refuses_other_hosts_instead_of_falling_back() {
         for url in [
             "http://example.org",
+            "https://mirror.example.org/cms/",
+            "http://192.168.1.5:8080",
             "http://localhost.example.org",
             "http://127.0.0.1.example.org/",
             "http://localhost@evil.example.org",
             "ftp://localhost",
             "localhost:8080",
-            "https://user:secret@mirror.example.org",
-            "https://mirror.example.org/?next=evil",
-            "https://mirror.example.org/#x",
-            "https://mirror.example.org/a b",
+            "https://user:secret@localhost",
+            "http://localhost/?next=evil",
+            "http://localhost/#x",
+            "http://localhost/a b",
         ] {
-            let (resolved, warning) = resolve_base_url(Some(url));
-            assert_eq!(resolved, CMS_BASE_URL, "{url} should be ignored");
-            assert!(warning.is_some(), "{url} should warn");
-            assert!(!warning.unwrap().contains("secret"), "never echo a password");
+            let err = resolve_base_url(Some(url)).unwrap_err();
+            assert!(!err.contains("secret"), "never echo a password: {err}");
         }
     }
 }

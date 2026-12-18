@@ -151,6 +151,28 @@ impl Dedup {
         if changed { self.save() } else { Ok(()) }
     }
 
+    /// A skipped name now belongs somewhere else (the course was renamed).
+    pub(crate) fn rename_skipped(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        let key = self.rel(from).to_lowercase();
+        let Some(mut skip) = self.skipped.remove(&key) else {
+            return Ok(());
+        };
+        skip.skipped = self.rel(to);
+        self.skipped.insert(skip.skipped.to_lowercase(), skip);
+        self.save()
+    }
+
+    /// Drops entries that no longer mean anything: the skipped file is there after
+    /// all (downloaded again), or the kept file is gone. Saved only if changed.
+    pub(crate) fn prune(&mut self) -> io::Result<()> {
+        let save_path = self.save_path.clone();
+        let before = self.skipped.len();
+        self.skipped.retain(|_, s| {
+            !save_path.join(&s.skipped).exists() && (s.kept.is_empty() || save_path.join(&s.kept).exists())
+        });
+        if self.skipped.len() == before { Ok(()) } else { self.save() }
+    }
+
     /// Checks a freshly downloaded file against the other files of its course.
     pub(crate) fn check(&mut self, course_dir: &Path, new: &Path, order: usize) -> io::Result<Outcome> {
         let size = fs::metadata(new)?.len();
@@ -274,6 +296,7 @@ fn is_tool_file(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     name.starts_with('.')
         || name.ends_with(super::PART_SUFFIX)
+        || name.ends_with(super::links::TMP_SUFFIX)
         || name.ends_with(".part")
         || name == super::sorting::VIDEOS_FILE
         || name == super::sorting::VIDEOS_FILE_ALT

@@ -27,6 +27,9 @@ pub(crate) struct DownloadHandler {
     /// handshake, are dropped).
     pub(crate) content_disposition: Option<String>,
     pub(crate) retry_after: Option<u64>,
+    /// Status of the response being received; the body of anything but a 200 is
+    /// not written to the file.
+    pub(crate) status: Option<u32>,
 }
 
 pub(crate) struct DownloadableItem {
@@ -36,6 +39,8 @@ pub(crate) struct DownloadableItem {
 
     pub(crate) description: Option<String>,
     pub(crate) download_link: Option<String>,
+    /// The CMS's number for the item, when known.
+    pub(crate) content_id: Option<u64>,
 
     /// Where this item will be written, resolved once the whole queue is known.
     pub(crate) target: Option<PathBuf>,

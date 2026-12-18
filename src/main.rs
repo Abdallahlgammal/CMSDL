@@ -42,22 +42,54 @@ macro_rules! say {
     }};
 }
 
+/// Removes colour codes ("ESC [ digits ; m"). Any other escape character is
+/// dropped on its own, so text after it (a file name from a server) is kept.
 fn strip_colours(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '' {
-            // Skip "[...m".
-            for c in chars.by_ref() {
-                if c == 'm' {
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
+    let mut rest = text;
+    while let Some(i) = rest.find('\x1b') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        let code = after
+            .strip_prefix('[')
+            .map(|a| a.len() - a.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';').len());
+        rest = match code {
+            Some(n) if after[1 + n..].starts_with('m') => &after[n + 2..],
+            _ => after,
+        };
     }
+    out.push_str(rest);
     out
+}
+
+/// A `-p` value that is really another option ("-p --courses=1,2" with the password
+/// forgotten) is refused instead of being sent as the password.
+fn password_value(value: &str) -> Result<String, String> {
+    const OPTIONS: &[&str] = &[
+        "--username", "--password", "--config", "--path", "--courses", "--pick", "--help", "--version",
+    ];
+    let looks_like_option = matches!(value, "-u" | "-p" | "-h" | "-V")
+        || OPTIONS
+            .iter()
+            .any(|o| value == *o || value.strip_prefix(o).is_some_and(|r| r.starts_with('=')));
+    if looks_like_option {
+        Err(format!(
+            "'{value}' looks like another option, not a password. Give the password after -p              (or put it in config.toml)"
+        ))
+    } else {
+        Ok(value.to_string())
+    }
+}
+
+/// Ends a spinner with `message`. A hidden spinner (output redirected to a log)
+/// prints nothing itself, so the message is printed instead.
+fn finish(bar: &ProgressBar, message: String) {
+    if bar.is_hidden() {
+        bar.finish_and_clear();
+        say!("{message}");
+    } else {
+        bar.finish_with_message(message);
+    }
 }
 
 pub const DEFAULT_MAX_CONCURRENCY: usize = 3;
@@ -77,7 +109,7 @@ struct Args {
     username: Option<String>,
 
     /// Your GIU account password (one starting with '-' works too: -p -abc).
-    #[arg(short, long, allow_hyphen_values = true)]
+    #[arg(short, long, allow_hyphen_values = true, value_parser = password_value)]
     password: Option<String>,
 
     /// Use this config file instead of ./config.toml.
@@ -229,6 +261,9 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
         save_path: args.path,
     };
 
+    // Before anything else, so a bad test address never falls back to the real CMS.
+    client::check_base_url()?;
+
     let config = Config::resolve(overrides)?;
 
     let interactive = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
@@ -259,11 +294,14 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
             return Err(e.into());
         }
     };
-    bar.finish_with_message(format!(
-        "Logged in as {}. Found {} course(s).",
-        config.credentials.username,
-        fetched_courses.len()
-    ));
+    finish(
+        &bar,
+        format!(
+            "Logged in as {}. Found {} course(s).",
+            config.credentials.username,
+            fetched_courses.len()
+        ),
+    );
     eprintln!();
 
     if lock.is_none() {
@@ -287,7 +325,7 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
     }
 
     let mut courses = fetched_courses;
-    if let Some(ids) = args.courses.filter(|ids| !ids.is_empty()) {
+    if let Some(ids) = args.courses {
         courses = courses
             .find_by_ids(&ids)
             .map_err(|missing| unknown_course_ids(&missing, &courses))?;
@@ -321,7 +359,7 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
         let page = match course.parse_page(&mut client) {
             Ok(page) => page,
             Err(e) => {
-                bar.finish_with_message(format!("Could not read {}: {e}", course.title));
+                finish(&bar, format!("Could not read {}: {e}", course.title));
                 failed_courses.push((
                     format!("{} - {} (whole course page)", course.code, course.title),
                     e.to_string(),
@@ -338,7 +376,7 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
             ));
         }
         let size = page.items.len();
-        bar.finish_with_message(format!("{} - {}: {size} item(s)", course.code, course.title));
+        finish(&bar, format!("{} - {}: {size} item(s)", course.code, course.title));
         total_count += size;
         course_content.insert(course, page.items);
     }
@@ -353,6 +391,9 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
 
     if summary.failed.is_empty() {
         Ok(Outcome::Complete)
+    } else if summary.login_rejected {
+        // The summary already says to fix the login first.
+        Ok(Outcome::SomeFailed)
     } else {
         say!(
             "{} item(s) failed; run cms_dl again to retry them.",

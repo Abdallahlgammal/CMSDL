@@ -533,6 +533,9 @@ fn a_broken_password_line_is_reported_without_the_password() {
     for broken in [
         "[credentials]\nusername = \"alice\"\npassword = Secr3tPassw0rd\n",
         "[credentials]\nusername = \"alice\"\npassword = \"Secr3tPassw0rd\n",
+        // Type errors quote the value itself.
+        "[credentials]\nusername = \"alice\"\npassword = 20031205\n",
+        "[credentials]\nusername = \"alice\"\npassword = 20031205.5\n",
     ] {
         let (_dir, path) = setup(Some(broken));
         let err = resolve_with(&non_interactive(), overrides(&path)).unwrap_err();
@@ -541,6 +544,17 @@ fn a_broken_password_line_is_reported_without_the_password() {
         assert!(msg.contains("line 3"), "{msg}");
         assert!(matches!(err, Error::Parse { .. }));
     }
+    // Written as an inline table on one line.
+    let (_dir, path) =
+        setup(Some("credentials = { username = \"alice\", password = 20031205 }\n"));
+    let msg = resolve_with(&non_interactive(), overrides(&path)).unwrap_err().to_string();
+    assert!(!msg.contains("20031205"), "password leaked: {msg}");
+    // A password given twice isn't told to use quotes it already has.
+    let (_dir, path) = setup(Some(
+        "[credentials]\nusername = \"alice\"\npassword = \"abcdefgh1\"\npassword = \"abcdefgh2\"\n",
+    ));
+    let msg = resolve_with(&non_interactive(), overrides(&path)).unwrap_err().to_string();
+    assert!(msg.contains("only once") && !msg.contains("abcdefgh"), "{msg}");
     // Other mistakes still say where they are.
     let (_dir, path) = setup(Some("[download_options]\nmax_concurrency = \"three\"\n"));
     let msg = resolve_with(&non_interactive(), overrides(&path)).unwrap_err().to_string();
@@ -567,4 +581,23 @@ fn byte_order_mark_and_windows_line_endings_are_kept() {
     assert!(!written.replace("\r\n", "").contains('\n'), "all line endings stay CRLF");
     assert!(written.contains("password = \"newpassword1\""));
     assert!(written.contains("# My CMS settings"));
+}
+
+#[test]
+fn a_file_with_mixed_line_endings_keeps_newlines_inside_values() {
+    let original = format!("{FULL}note = \"\"\"a\nb\"\"\"\r\n");
+    let (_dir, path) = setup(Some(&original));
+    let mut o = overrides(&path);
+    o.password = Some("newpassword1".into());
+    let config = resolve_with(&non_interactive(), o).unwrap();
+    assert!(config.save_if_changed().unwrap());
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains("\"\"\"a\nb\"\"\""), "{written:?}");
+}
+
+#[test]
+fn pasted_paths_lose_their_quotes() {
+    assert_eq!(clean_prompted_path(r#"  "D:\CMS files"  "#), r"D:\CMS files");
+    assert_eq!(clean_prompted_path("'Downloads'"), "Downloads");
+    assert_eq!(clean_prompted_path(" plain "), "plain");
 }

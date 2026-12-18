@@ -94,6 +94,9 @@ pub struct Content {
 
     pub description: Option<String>,
     pub download_link: Option<String>,
+    /// The CMS's own number for the item (`content<number>` on the page), when known.
+    /// Identifies a note without a file even when two notes share a title.
+    pub content_id: Option<u64>,
 }
 
 pub struct ContentBuilder {
@@ -101,6 +104,7 @@ pub struct ContentBuilder {
     content_type: ContentType,
     description: Option<String>,
     download_link: Option<String>,
+    content_id: Option<u64>,
 }
 
 impl ContentBuilder {
@@ -110,6 +114,7 @@ impl ContentBuilder {
             content_type,
             description: None,
             download_link: None,
+            content_id: None,
         }
     }
 
@@ -123,12 +128,18 @@ impl ContentBuilder {
         self
     }
 
+    pub fn content_id(&mut self, id: u64) -> &mut Self {
+        self.content_id = Some(id);
+        self
+    }
+
     pub fn build(self) -> Content {
         Content {
             title: self.title,
             content_type: self.content_type,
             description: self.description,
             download_link: self.download_link,
+            content_id: self.content_id,
         }
     }
 }
