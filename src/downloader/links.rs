@@ -94,7 +94,8 @@ impl Links {
         let mut bad = 0;
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let mut parts = line.split('\t');
-            let (rel, link, course, hash) = (parts.next(), parts.next(), parts.next(), parts.next());
+            let (rel, link, course, hash) =
+                (parts.next(), parts.next(), parts.next(), parts.next());
             match (rel, link) {
                 // Paths must stay inside the save folder.
                 (Some(rel), Some(link))
@@ -103,7 +104,9 @@ impl Links {
                         && is_safe_relative(rel.trim()) =>
                 {
                     let rel = rel.trim().replace('\\', "/");
-                    let field = |f: Option<&str>| f.map(str::trim).filter(|c| !c.is_empty()).map(String::from);
+                    let field = |f: Option<&str>| {
+                        f.map(str::trim).filter(|c| !c.is_empty()).map(String::from)
+                    };
                     links.insert(rel, normalize_link(link), field(course), field(hash));
                 }
                 _ => bad += 1,
@@ -126,8 +129,19 @@ impl Links {
     fn insert(&mut self, rel: String, link: String, course: Option<String>, hash: Option<String>) {
         let key = rel.to_lowercase();
         self.unindex(&key);
-        self.by_link.entry(link.clone()).or_default().insert(key.clone());
-        self.map.insert(key, Entry { rel, link, course, hash });
+        self.by_link
+            .entry(link.clone())
+            .or_default()
+            .insert(key.clone());
+        self.map.insert(
+            key,
+            Entry {
+                rel,
+                link,
+                course,
+                hash,
+            },
+        );
     }
 
     fn unindex(&mut self, key: &str) {
@@ -273,7 +287,12 @@ impl Links {
             .values()
             .map(|e| match (&e.course, &e.hash) {
                 (course, Some(hash)) => {
-                    format!("{}\t{}\t{}\t{hash}\n", e.rel, e.link, course.as_deref().unwrap_or(""))
+                    format!(
+                        "{}\t{}\t{}\t{hash}\n",
+                        e.rel,
+                        e.link,
+                        course.as_deref().unwrap_or("")
+                    )
                 }
                 (Some(course), None) => format!("{}\t{}\t{course}\n", e.rel, e.link),
                 (None, None) => format!("{}\t{}\n", e.rel, e.link),
@@ -362,7 +381,10 @@ mod tests {
         );
         // Stored links are lowercased.
         assert_eq!(
-            updated_path(Path::new("s/C/Notes/1. Introduction"), "/u/a_2026-12-06t13_14_05"),
+            updated_path(
+                Path::new("s/C/Notes/1. Introduction"),
+                "/u/a_2026-12-06t13_14_05"
+            ),
             PathBuf::from("s/C/Notes/1. Introduction (updated 2026-12-06)")
         );
         assert_eq!(
@@ -374,7 +396,11 @@ mod tests {
     #[test]
     fn persists_links_between_runs() {
         let root = crate::downloader::test_dir("links");
-        let file = root.join("Winter 2026").join("C").join("Lectures").join("L1.pdf");
+        let file = root
+            .join("Winter 2026")
+            .join("C")
+            .join("Lectures")
+            .join("L1.pdf");
 
         let mut l = Links::load(&root).unwrap();
         assert_eq!(l.get(&file), None);
@@ -386,7 +412,10 @@ mod tests {
         // Lookups ignore case, as Windows does.
         let other_case = root.join("winter 2026/c/lectures/l1.PDF");
         assert_eq!(l.get(&other_case), Some("/a/1.pdf"));
-        assert_eq!(l.paths_for("/A/1.pdf"), vec![root.join("Winter 2026/C/Lectures/L1.pdf")]);
+        assert_eq!(
+            l.paths_for("/A/1.pdf"),
+            vec![root.join("Winter 2026/C/Lectures/L1.pdf")]
+        );
         l.set(&file, "/a/2.pdf");
         l.save().unwrap();
         assert_eq!(Links::load(&root).unwrap().get(&file), Some("/a/2.pdf"));
@@ -401,7 +430,10 @@ mod tests {
         l.save().unwrap();
         let l = Links::load(&root).unwrap();
         assert_eq!(l.course(&file), Some("c1s70"));
-        assert_eq!(l.holders("/a/3.pdf"), vec![(file.clone(), Some("c1s70".to_string()))]);
+        assert_eq!(
+            l.holders("/a/3.pdf"),
+            vec![(file.clone(), Some("c1s70".to_string()))]
+        );
         assert!(l.holders("/a/2.pdf").is_empty());
         let _ = fs::remove_dir_all(&root);
     }
@@ -424,7 +456,11 @@ mod tests {
         assert!(root.join(format!("{STATE_FILE}.bak")).exists());
         // The cleaned list is written back on the next save.
         l.save().unwrap();
-        assert!(!fs::read_to_string(root.join(STATE_FILE)).unwrap().contains("garbage"));
+        assert!(
+            !fs::read_to_string(root.join(STATE_FILE))
+                .unwrap()
+                .contains("garbage")
+        );
 
         l.retain(|p| p.ends_with("L2.pdf"));
         assert_eq!(l.get(&root.join("C/L1.pdf")), None);

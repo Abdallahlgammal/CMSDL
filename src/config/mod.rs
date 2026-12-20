@@ -228,13 +228,17 @@ fn render(path: &Path, existing: Option<&str>, pending: &Pending) -> Result<Stri
     let bom = existing.is_some_and(|t| t.starts_with('\u{feff}'));
     // Only a file that uses Windows line endings throughout is converted back; in a
     // mixed file a blanket conversion would also change newlines inside values.
-    let crlf = existing.is_some_and(|t| t.contains("\r\n") && t.matches('\n').count() == t.matches("\r\n").count());
+    let crlf = existing.is_some_and(|t| {
+        t.contains("\r\n") && t.matches('\n').count() == t.matches("\r\n").count()
+    });
     let existing = existing.map(|t| t.strip_prefix('\u{feff}').unwrap_or(t));
     let mut doc: toml_edit::DocumentMut = match existing {
-        Some(text) => text.parse().map_err(|e: toml_edit::TomlError| Error::Edit {
-            path: path.to_path_buf(),
-            detail: toml_problem(text, e.message(), e.span()),
-        })?,
+        Some(text) => text
+            .parse()
+            .map_err(|e: toml_edit::TomlError| Error::Edit {
+                path: path.to_path_buf(),
+                detail: toml_problem(text, e.message(), e.span()),
+            })?,
         None => toml_edit::DocumentMut::new(),
     };
 
@@ -324,7 +328,9 @@ fn replace_file(tmp: &Path, path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     if path.exists() {
         use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW};
+        use windows_sys::Win32::Storage::FileSystem::{
+            REPLACEFILE_IGNORE_MERGE_ERRORS, ReplaceFileW,
+        };
         let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
         let (target, source) = (wide(path), wide(tmp));
         // SAFETY: both strings are NUL-terminated and outlive the call; the optional
@@ -339,7 +345,11 @@ fn replace_file(tmp: &Path, path: &Path) -> std::io::Result<()> {
                 std::ptr::null(),
             )
         };
-        return if ok != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) };
+        return if ok != 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        };
     }
     fs::rename(tmp, path)
 }
@@ -351,7 +361,11 @@ fn clean_prompted_path(input: &str) -> &str {
     trimmed
         .strip_prefix('"')
         .and_then(|t| t.strip_suffix('"'))
-        .or_else(|| trimmed.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|t| t.strip_suffix('\''))
+        })
         .unwrap_or(trimmed)
         .trim()
 }
@@ -502,7 +516,10 @@ fn resolve_with(prompter: &dyn Prompter, overrides: CliOverrides) -> Result<Conf
         ConfigFile::read(&path)?
     } else {
         if prompter.interactive() {
-            eprintln!("No config file at {} yet; please enter your settings.", path.display());
+            eprintln!(
+                "No config file at {} yet; please enter your settings.",
+                path.display()
+            );
         }
         ConfigFile::default()
     };

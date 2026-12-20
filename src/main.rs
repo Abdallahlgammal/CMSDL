@@ -18,11 +18,7 @@ use dialoguer::{MultiSelect, theme::ColorfulTheme};
 use indicatif::{ProgressBar, ProgressStyle};
 
 use std::{
-    collections::HashMap,
-    error::Error,
-    io::IsTerminal,
-    path::PathBuf,
-    process::ExitCode,
+    collections::HashMap, error::Error, io::IsTerminal, path::PathBuf, process::ExitCode,
     time::Duration,
 };
 
@@ -50,9 +46,11 @@ fn strip_colours(text: &str) -> String {
     while let Some(i) = rest.find('\x1b') {
         out.push_str(&rest[..i]);
         let after = &rest[i + 1..];
-        let code = after
-            .strip_prefix('[')
-            .map(|a| a.len() - a.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';').len());
+        let code = after.strip_prefix('[').map(|a| {
+            a.len()
+                - a.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';')
+                    .len()
+        });
         rest = match code {
             Some(n) if after[1 + n..].starts_with('m') => &after[n + 2..],
             _ => after,
@@ -66,7 +64,14 @@ fn strip_colours(text: &str) -> String {
 /// forgotten) is refused instead of being sent as the password.
 fn password_value(value: &str) -> Result<String, String> {
     const OPTIONS: &[&str] = &[
-        "--username", "--password", "--config", "--path", "--courses", "--pick", "--help", "--version",
+        "--username",
+        "--password",
+        "--config",
+        "--path",
+        "--courses",
+        "--pick",
+        "--help",
+        "--version",
     ];
     let looks_like_option = matches!(value, "-u" | "-p" | "-h" | "-V")
         || OPTIONS
@@ -142,7 +147,11 @@ fn main() -> ExitCode {
         Err(e) => {
             // --help and --version are not errors; anything else is a usage error.
             let _ = e.print();
-            return if e.use_stderr() { ExitCode::from(1) } else { ExitCode::SUCCESS };
+            return if e.use_stderr() {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
+            };
         }
     };
     match run(args) {
@@ -173,7 +182,10 @@ fn print_summary(s: &downloader::Summary) {
         say!("  Text notes saved:    {}", s.descriptions);
     }
     if s.videos_listed > 0 {
-        say!("  Videos listed:       {} (links in each course's Videos.txt)", s.videos_listed);
+        say!(
+            "  Videos listed:       {} (links in each course's Videos.txt)",
+            s.videos_listed
+        );
     }
     if s.retries > 0 {
         say!("  Retries:             {}", s.retries);
@@ -213,7 +225,9 @@ fn print_summary(s: &downloader::Summary) {
 fn spinner(message: impl Into<String>) -> Result<ProgressBar, Box<dyn Error>> {
     let bar = ProgressBar::new_spinner();
     bar.enable_steady_tick(Duration::from_millis(80));
-    bar.set_style(ProgressStyle::with_template("{spinner:.cyan.bold} {msg:.bold}")?);
+    bar.set_style(ProgressStyle::with_template(
+        "{spinner:.cyan.bold} {msg:.bold}",
+    )?);
     bar.set_message(message.into());
     Ok(bar)
 }
@@ -239,7 +253,10 @@ fn unknown_course_ids(missing: &[i32], courses: &[Course]) -> String {
         missing.join(", ")
     );
     for c in courses {
-        msg.push_str(&format!("  {:>6}  {} - {} ({})\n", c.course_id, c.code, c.title, c.season));
+        msg.push_str(&format!(
+            "  {:>6}  {} - {} ({})\n",
+            c.course_id, c.code, c.title, c.season
+        ));
     }
     msg.push_str("Use these IDs with --courses, e.g. --courses=");
     msg.push_str(
@@ -334,7 +351,9 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
         if interactive {
             match pick_courses(&courses)? {
                 Some(picked) if picked.is_empty() => {
-                    say!("No course selected (use Space to select, Enter to confirm). Nothing to download.");
+                    say!(
+                        "No course selected (use Space to select, Enter to confirm). Nothing to download."
+                    );
                     return Ok(Outcome::Complete);
                 }
                 Some(picked) => courses = picked,
@@ -376,7 +395,10 @@ fn run(args: Args) -> Result<Outcome, Box<dyn Error>> {
             ));
         }
         let size = page.items.len();
-        finish(&bar, format!("{} - {}: {size} item(s)", course.code, course.title));
+        finish(
+            &bar,
+            format!("{} - {}: {size} item(s)", course.code, course.title),
+        );
         total_count += size;
         course_content.insert(course, page.items);
     }

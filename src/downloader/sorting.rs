@@ -79,7 +79,10 @@ rule!(
 );
 // Marks, results and groups of something are course admin, whatever comes first:
 // "Assignment 4 Grades", "Tutorial 3 Groups".
-rule!(COURSE_INFO_TAIL, r"\b(grades|marks|results|groups|seating)\s*$");
+rule!(
+    COURSE_INFO_TAIL,
+    r"\b(grades|marks|results|groups|seating)\s*$"
+);
 // For a file labelled as a lecture only unmistakable admin counts ("Master
 // Production Schedule" and "Steel Grades" are lectures).
 rule!(
@@ -178,7 +181,10 @@ rule!(
     ASSIGNMENT_STRONG,
     r"\b(assignments?|homeworks?|hw)\s*#?\s*\d|^(assignments?|homeworks?)$|\bhausaufgaben?\b|\b(?:ال)?واجب"
 );
-rule!(PROJECT, r"\b(projects?|milestones?)\b|projekt|\b(?:ال)?مشروع");
+rule!(
+    PROJECT,
+    r"\b(projects?|milestones?)\b|projekt|\b(?:ال)?مشروع"
+);
 // For files the CMS labels as lectures, "project" must clearly mean a project
 // ("Software Project Management" is a lecture).
 rule!(
@@ -208,7 +214,10 @@ rule!(
     BOOK_STRONG,
     r"\b(e-?books?|text\s*books?|lehrbuch|book\s+chapters?)\b|\bbooks?\s*([-:–(]|$)|\b\d+(st|nd|rd|th)\s+edition\b"
 );
-rule!(EXAMPLE, r"(\bannotated\s+transcript|\bsamples?\b|\bexamples?\b)");
+rule!(
+    EXAMPLE,
+    r"(\bannotated\s+transcript|\bsamples?\b|\bexamples?\b)"
+);
 rule!(
     EXAMPLE_STRONG,
     r"\bannotated\s+transcript|^(worked\s+|solved\s+)?examples?\s*(#?\s*\d.*)?$|\bworked\s+examples?\b|\bexamples?\s*#?\s*\d|\bsamples?\s+(?:\w+\s+)?(outlines?|speech(es)?|presentations?|reports?|essays?|papers?|letters?|answers?|solutions?|cvs?|resumes?|codes?|projects?|submissions?|transcripts?|outputs?|exams?|questions?)\b"
@@ -248,7 +257,11 @@ fn weak_solution(title: &str) -> bool {
                 (_, Some("and")) => false,
                 (_, Some("to" | "for")) => words.get(i + 2).is_some_and(|w| is_doc_word(w)),
                 (Some("and"), _) => {
-                    i >= 2 && matches!(words[i - 2], "problem" | "problems" | "exercise" | "exercises")
+                    i >= 2
+                        && matches!(
+                            words[i - 2],
+                            "problem" | "problems" | "exercise" | "exercises"
+                        )
                 }
                 (Some(p), _) => is_doc_word(p),
                 (None, Some(n)) => is_doc_word(n),
@@ -279,14 +292,19 @@ pub(crate) fn category_folder(title: &str, content_type: &ContentType) -> String
         content_type,
         ContentType::LectureSlides | ContentType::LectureNotes
     );
-    let solution = (SOLUTION_STRONG.is_match(&title) && !(labelled_lecture && KEY_ONLY.is_match(&title)))
+    let solution = (SOLUTION_STRONG.is_match(&title)
+        && !(labelled_lecture && KEY_ONLY.is_match(&title)))
         || weak_solution(&title);
     let pick = |plain: &'static str, solved: &'static str| if solution { solved } else { plain };
     let lecture_folder = pick(LECTURES, SOLUTIONS);
     // A word that clearly names another kind of file still beats a lecture label,
     // but a subject word that merely looks like one doesn't.
     let by_label = |plain: &Regex, strong: &Regex| {
-        if labelled_lecture { strong.is_match(&title) } else { plain.is_match(&title) }
+        if labelled_lecture {
+            strong.is_match(&title)
+        } else {
+            plain.is_match(&title)
+        }
     };
     // Other labels say nothing, so weak title words may decide.
     let specific_label = !matches!(content_type, ContentType::Other | ContentType::Unknown(_));
@@ -298,9 +316,11 @@ pub(crate) fn category_folder(title: &str, content_type: &ContentType) -> String
         .and_then(|c| c.get(1).or_else(|| c.get(2).filter(|_| !labelled_lecture)))
         .map(|m| m.as_str().to_lowercase());
     let lecture_word = |w: &str| {
-        ["lecture", "lect", "lec", "topic", "chapter", "ch", "kapitel", "lektion", "l"]
-            .iter()
-            .any(|l| w.trim_end_matches('s') == *l)
+        [
+            "lecture", "lect", "lec", "topic", "chapter", "ch", "kapitel", "lektion", "l",
+        ]
+        .iter()
+        .any(|l| w.trim_end_matches('s') == *l)
     };
     let by_leading = leading.as_deref().map(|word| {
         if !lecture_word(word) && COURSE_INFO_TAIL.is_match(&title) {
@@ -315,7 +335,10 @@ pub(crate) fn category_folder(title: &str, content_type: &ContentType) -> String
             pick(ASSIGNMENTS, ASSIGNMENT_SOLUTIONS)
         } else if word.starts_with("lab") {
             pick(LABS, LAB_SOLUTIONS)
-        } else if word.starts_with("tut") || word.starts_with("sheet") || word.starts_with("exercise") {
+        } else if word.starts_with("tut")
+            || word.starts_with("sheet")
+            || word.starts_with("exercise")
+        {
             pick(TUTORIALS, TUTORIAL_SOLUTIONS)
         } else if LEADING_SHEET.is_match(&title) && !NOT_A_SHEET.is_match(&title) {
             // "Lecture 3 Sheet".
@@ -337,7 +360,10 @@ pub(crate) fn category_folder(title: &str, content_type: &ContentType) -> String
     };
     let exam = by_label(&EXAM, &EXAM_STRONG) && !(labelled_lecture && EXAM_TOPIC.is_match(&title));
     let report = REPORT_N.is_match(&title)
-        && matches!(content_type, ContentType::LabManual | ContentType::Unknown(_));
+        && matches!(
+            content_type,
+            ContentType::LabManual | ContentType::Unknown(_)
+        );
     let weak = |plain: &Regex, strong: &Regex| {
         if specific_label {
             strong.is_match(&title)
@@ -439,7 +465,10 @@ mod tests {
         assert_eq!(f("Tutorial 4 solution", T::Assignment), TUTORIAL_SOLUTIONS);
         assert_eq!(f("Tutorial 1", T::Exercise), TUTORIALS);
         assert_eq!(f("Tutorial 1", T::TutorialNotes), TUTORIALS);
-        assert_eq!(f("Tutorial 3 - Concurency Model_JavaScript", T::LabManual), TUTORIALS);
+        assert_eq!(
+            f("Tutorial 3 - Concurency Model_JavaScript", T::LabManual),
+            TUTORIALS
+        );
         // Sheets split between two labels.
         assert_eq!(f("Sheet 3", T::TutorialNotes), TUTORIALS);
         assert_eq!(f("Sheet 9", T::Exercise), TUTORIALS);
@@ -457,14 +486,20 @@ mod tests {
 
     #[test]
     fn leading_word_beats_words_later_in_the_title() {
-        assert_eq!(f("Lecture 7 - Midterm revision", T::LectureSlides), LECTURES);
+        assert_eq!(
+            f("Lecture 7 - Midterm revision", T::LectureSlides),
+            LECTURES
+        );
         assert_eq!(f("Sheet 4 (quiz preparation)", T::Exercise), TUTORIALS);
         assert_eq!(f("Lab 3 - Exam preparation", T::Other), LABS);
         assert_eq!(f("Lab sheet 3", T::Exercise), LABS);
         assert_eq!(f("Lab 2 solution", T::LabManual), LAB_SOLUTIONS);
         assert_eq!(f("3 - Lecture Notes", T::Other), LECTURES);
         // Only "Lecture 7"-style openings count: this is a worksheet.
-        assert_eq!(f("Lecture-tutorial Activity Sheet", T::TutorialNotes), TUTORIALS);
+        assert_eq!(
+            f("Lecture-tutorial Activity Sheet", T::TutorialNotes),
+            TUTORIALS
+        );
     }
 
     #[test]
@@ -489,13 +524,19 @@ mod tests {
         assert_eq!(f("Exercise Physiology", T::LectureNotes), LECTURES);
         // Solutions of lecture material.
         assert_eq!(f("Chapter 5 Solutions", T::Other), SOLUTIONS);
-        assert_eq!(f("Lecture 5 exercise solution", T::LectureSlides), SOLUTIONS);
+        assert_eq!(
+            f("Lecture 5 exercise solution", T::LectureSlides),
+            SOLUTIONS
+        );
         assert_eq!(f("Solutions of linear systems", T::LectureNotes), LECTURES);
         // More ways of saying "solution".
         assert_eq!(f("Tut 3 sol", T::Other), TUTORIAL_SOLUTIONS);
         assert_eq!(f("HW2 Sol.", T::Other), ASSIGNMENT_SOLUTIONS);
         assert_eq!(f("Final Exam Key", T::Other), EXAM_SOLUTIONS);
-        assert_eq!(f("Übungsblatt 2 Musterlösung", T::Other), TUTORIAL_SOLUTIONS);
+        assert_eq!(
+            f("Übungsblatt 2 Musterlösung", T::Other),
+            TUTORIAL_SOLUTIONS
+        );
         assert_eq!(f("الحلول", T::Other), SOLUTIONS);
         // German compounds and Arabic words with the article.
         assert_eq!(f("Probeklausur", T::Other), EXAMS);
@@ -507,7 +548,10 @@ mod tests {
         assert_eq!(f("الامتحان النهائي", T::Other), EXAMS);
         assert_eq!(f("محاضره 3", T::Other), LECTURES);
         // Rule order.
-        assert_eq!(f("Lecture 1 - Introduction & Syllabus", T::LectureSlides), LECTURES);
+        assert_eq!(
+            f("Lecture 1 - Introduction & Syllabus", T::LectureSlides),
+            LECTURES
+        );
         assert_eq!(f("Midterm Revision Lecture", T::LectureSlides), LECTURES);
         assert_eq!(f("Chapter 4 - Exam Techniques", T::LectureNotes), LECTURES);
         assert_eq!(f("Formulas for midterm", T::Other), SUPPLEMENTARY);
@@ -523,7 +567,10 @@ mod tests {
         assert_eq!(f("Lect 3", T::Other), LECTURES);
         assert_eq!(f("Revision", T::Exercise), EXTRA_PROBLEMS);
         assert_eq!(f("VS Code Installations", T::Other), GUIDELINES);
-        assert_eq!(f("Course Knowledge Map", T::SupplementaryNotes), COURSE_INFO);
+        assert_eq!(
+            f("Course Knowledge Map", T::SupplementaryNotes),
+            COURSE_INFO
+        );
     }
 
     #[test]
@@ -547,18 +594,33 @@ mod tests {
 
     #[test]
     fn course_admin_exams_and_misc() {
-        assert_eq!(f("BA- GIU -CPS Winter 2026 Course Outli", T::Assignment), COURSE_INFO);
+        assert_eq!(
+            f("BA- GIU -CPS Winter 2026 Course Outli", T::Assignment),
+            COURSE_INFO
+        );
         assert_eq!(f("Syllabus", T::Other), COURSE_INFO);
         assert_eq!(f("Lecturer Time Table Winter 2026", T::Other), COURSE_INFO);
         assert_eq!(f("Office Hours - Dr. X", T::Other), COURSE_INFO);
-        assert_eq!(f("Midterm Formula Sheet", T::SupplementaryNotes), SUPPLEMENTARY);
+        assert_eq!(
+            f("Midterm Formula Sheet", T::SupplementaryNotes),
+            SUPPLEMENTARY
+        );
         assert_eq!(f("Formula-sheet", T::Other), SUPPLEMENTARY);
         assert_eq!(f("CPS Sample Midterm Exam Sheet", T::Other), EXAMS);
         assert_eq!(f("Travelling Final Exam- Winter 2026", T::Other), EXAMS);
         assert_eq!(f("Modeltest G3", T::Other), EXAMS);
         assert_eq!(f("Modeltest with answers", T::Other), EXAM_SOLUTIONS);
-        assert_eq!(f("In-Class Assignment 1 Solution", T::Assignment), ASSIGNMENT_SOLUTIONS);
-        assert_eq!(f("Practice Assignment solution(Database)", T::AssignmentSolution), ASSIGNMENT_SOLUTIONS);
+        assert_eq!(
+            f("In-Class Assignment 1 Solution", T::Assignment),
+            ASSIGNMENT_SOLUTIONS
+        );
+        assert_eq!(
+            f(
+                "Practice Assignment solution(Database)",
+                T::AssignmentSolution
+            ),
+            ASSIGNMENT_SOLUTIONS
+        );
         assert_eq!(f("Materials Lab Assignment 1", T::Assignment), ASSIGNMENTS);
         assert_eq!(f("Lab Report 3", T::LabManual), LABS);
         assert_eq!(f("Report 5", T::LabManual), LABS);
@@ -566,33 +628,69 @@ mod tests {
         assert_eq!(f("Project Group Allocation", T::Assignment), PROJECTS);
         assert_eq!(f("Milestone 2", T::Project), PROJECTS);
         assert_eq!(f("Body of Speech - Book chapter", T::LectureNotes), BOOKS);
-        assert_eq!(f("[Annotated Transcript- Informative]--No Laughing Matter", T::Other), EXAMPLES);
-        assert_eq!(f("Sample Persuasive Outline - Too Much", T::LectureNotes), EXAMPLES);
+        assert_eq!(
+            f(
+                "[Annotated Transcript- Informative]--No Laughing Matter",
+                T::Other
+            ),
+            EXAMPLES
+        );
+        assert_eq!(
+            f("Sample Persuasive Outline - Too Much", T::LectureNotes),
+            EXAMPLES
+        );
         assert_eq!(f("New Member evaluation form", T::Other), FORMS);
         assert_eq!(f("CPS Formal Attire Guidelines-GIU", T::Other), GUIDELINES);
-        assert_eq!(f("Supports for rigid bodies", T::SupplementaryNotes), SUPPLEMENTARY);
+        assert_eq!(
+            f("Supports for rigid bodies", T::SupplementaryNotes),
+            SUPPLEMENTARY
+        );
         assert_eq!(f("Wordlists", T::Unknown("Quiz Bank".into())), "Quiz Bank");
     }
 
     #[test]
     fn solution_as_a_subject_is_not_an_answer_key() {
-        assert_eq!(f("Lecture 4 - Pharmaceutical Solutions", T::LectureSlides), LECTURES);
-        assert_eq!(f("Chapter 6 - Solutions and Colligative Properties", T::LectureNotes), LECTURES);
+        assert_eq!(
+            f("Lecture 4 - Pharmaceutical Solutions", T::LectureSlides),
+            LECTURES
+        );
+        assert_eq!(
+            f(
+                "Chapter 6 - Solutions and Colligative Properties",
+                T::LectureNotes
+            ),
+            LECTURES
+        );
         assert_eq!(f("Ophthalmic Solutions", T::LectureSlides), LECTURES);
         assert_eq!(f("Solution Architecture", T::LectureSlides), LECTURES);
         assert_eq!(f("Lab 1 - Preparation of Solutions", T::LabManual), LABS);
         assert_eq!(f("Lab 1 - Solutions and Buffers", T::LabManual), LABS);
-        assert_eq!(f("Tutorial 3 - Solutions of ODEs", T::TutorialNotes), TUTORIALS);
-        assert_eq!(f("Sheet 4 - Solution of Linear Systems", T::Exercise), TUTORIALS);
+        assert_eq!(
+            f("Tutorial 3 - Solutions of ODEs", T::TutorialNotes),
+            TUTORIALS
+        );
+        assert_eq!(
+            f("Sheet 4 - Solution of Linear Systems", T::Exercise),
+            TUTORIALS
+        );
         // Next to a document word or number it is an answer key.
         assert_eq!(f("Sheet 3 solution", T::Other), TUTORIAL_SOLUTIONS);
         assert_eq!(f("Solution 2", T::Exercise), TUTORIAL_SOLUTIONS);
         assert_eq!(f("Tutorial 1 Solution", T::Other), TUTORIAL_SOLUTIONS);
         assert_eq!(f("Sheet solution 1", T::Other), TUTORIAL_SOLUTIONS);
-        assert_eq!(f("Practice Assignment solution (Backend)", T::AssignmentSolution), ASSIGNMENT_SOLUTIONS);
+        assert_eq!(
+            f(
+                "Practice Assignment solution (Backend)",
+                T::AssignmentSolution
+            ),
+            ASSIGNMENT_SOLUTIONS
+        );
         assert_eq!(f("Model Answer", T::Exam), EXAM_SOLUTIONS);
         assert_eq!(f("Sheet 5 (Solved)", T::Exercise), TUTORIAL_SOLUTIONS);
-        assert_eq!(f("Solutions to Problem Set 2", T::Other), TUTORIAL_SOLUTIONS);
+        assert_eq!(
+            f("Solutions to Problem Set 2", T::Other),
+            TUTORIAL_SOLUTIONS
+        );
         assert_eq!(f("Solutions for Tutorial 4", T::Other), TUTORIAL_SOLUTIONS);
         assert_eq!(f("Problems and Solutions", T::Other), SOLUTIONS);
         assert_eq!(f("Answers", T::Exercise), TUTORIAL_SOLUTIONS);
@@ -602,7 +700,10 @@ mod tests {
     #[test]
     fn solution_words_need_word_boundaries() {
         assert_eq!(f("ANS Drugs", T::Other), OTHER);
-        assert_eq!(f("ANS - Autonomic Nervous System", T::LectureNotes), LECTURES);
+        assert_eq!(
+            f("ANS - Autonomic Nervous System", T::LectureNotes),
+            LECTURES
+        );
         assert_eq!(f("Sol-gel processes", T::LectureSlides), LECTURES);
         assert_eq!(f("FAQ - Questions and Answers", T::Other), OTHER);
         assert_eq!(f("Auflösung", T::Other), OTHER);
@@ -633,7 +734,10 @@ mod tests {
 
     #[test]
     fn weak_words_do_not_override_specific_labels() {
-        assert_eq!(f("Instruction Set Architecture", T::LectureSlides), LECTURES);
+        assert_eq!(
+            f("Instruction Set Architecture", T::LectureSlides),
+            LECTURES
+        );
         assert_eq!(f("MIPS Instructions", T::LectureSlides), LECTURES);
         assert_eq!(f("Electrical Installations", T::LectureSlides), LECTURES);
         assert_eq!(f("Book Value and Market Value", T::LectureNotes), LECTURES);
@@ -645,21 +749,54 @@ mod tests {
         assert_eq!(f("Rubric", T::Project), PROJECTS);
         assert_eq!(f("Rubric", T::Assignment), ASSIGNMENTS);
         // The user's real files.
-        assert_eq!(f("Instructions for CPS Informative Presentations", T::Other), GUIDELINES);
-        assert_eq!(f("Informative Presentation Guidelines", T::LectureNotes), LECTURES);
-        assert_eq!(f("Detailed Delivery Guidelines", T::SupplementaryNotes), SUPPLEMENTARY);
+        assert_eq!(
+            f("Instructions for CPS Informative Presentations", T::Other),
+            GUIDELINES
+        );
+        assert_eq!(
+            f("Informative Presentation Guidelines", T::LectureNotes),
+            LECTURES
+        );
+        assert_eq!(
+            f("Detailed Delivery Guidelines", T::SupplementaryNotes),
+            SUPPLEMENTARY
+        );
         assert_eq!(f("AI Declaration Form", T::Other), FORMS);
-        assert_eq!(f("CPS presentation Evaluation Form", T::LectureNotes), FORMS);
+        assert_eq!(
+            f("CPS presentation Evaluation Form", T::LectureNotes),
+            FORMS
+        );
         assert_eq!(f("Conclusion - Book Chapter", T::LectureNotes), BOOKS);
-        assert_eq!(f("SE Book - Software-Engineering-9th-Edition", T::SupplementaryNotes), BOOKS);
-        assert_eq!(f("Sample Persuasive Outline - Are You Being Over-Charged", T::LectureNotes), EXAMPLES);
-        assert_eq!(f("No Laughing Matter (sample informative presentation)", T::LectureNotes), EXAMPLES);
+        assert_eq!(
+            f(
+                "SE Book - Software-Engineering-9th-Edition",
+                T::SupplementaryNotes
+            ),
+            BOOKS
+        );
+        assert_eq!(
+            f(
+                "Sample Persuasive Outline - Are You Being Over-Charged",
+                T::LectureNotes
+            ),
+            EXAMPLES
+        );
+        assert_eq!(
+            f(
+                "No Laughing Matter (sample informative presentation)",
+                T::LectureNotes
+            ),
+            EXAMPLES
+        );
     }
 
     #[test]
     fn course_info_wording() {
         assert_eq!(f("CPU Scheduling", T::LectureSlides), LECTURES);
-        assert_eq!(f("Process Scheduling Algorithms", T::LectureNotes), LECTURES);
+        assert_eq!(
+            f("Process Scheduling Algorithms", T::LectureNotes),
+            LECTURES
+        );
         assert_eq!(f("Project Schedule", T::Project), PROJECTS);
         assert_eq!(f("Midterm Results", T::Other), COURSE_INFO);
         assert_eq!(f("Midterm Marks", T::Other), COURSE_INFO);
@@ -679,7 +816,10 @@ mod tests {
         assert_eq!(f("كويز 1", T::Other), EXAMS);
         assert_eq!(f("Key", T::Exam), EXAM_SOLUTIONS);
         assert_eq!(f("Marking Scheme Midterm", T::Exam), EXAM_SOLUTIONS);
-        assert_eq!(f("Lecture 5 Quiz Solution", T::LectureSlides), EXAM_SOLUTIONS);
+        assert_eq!(
+            f("Lecture 5 Quiz Solution", T::LectureSlides),
+            EXAM_SOLUTIONS
+        );
         assert_eq!(f("Final Topics", T::Other), EXAMS);
         assert_eq!(f("Topics for the Final", T::Other), EXAMS);
         assert_eq!(f("Hypothesis Testing", T::LectureNotes), LECTURES);
@@ -696,7 +836,10 @@ mod tests {
     #[test]
     fn head_noun_and_leading_words() {
         assert_eq!(f("Lab assignment 2", T::Assignment), ASSIGNMENTS);
-        assert_eq!(f("Assignment 3 - Lab Report Template", T::Assignment), ASSIGNMENTS);
+        assert_eq!(
+            f("Assignment 3 - Lab Report Template", T::Assignment),
+            ASSIGNMENTS
+        );
         assert_eq!(f("Ch3 Kinematics", T::Other), LECTURES);
         assert_eq!(f("Ch 3", T::Other), LECTURES);
         assert_eq!(f("Kapitel 2", T::Other), LECTURES);
@@ -711,15 +854,30 @@ mod tests {
     fn findings_from_the_third_audit() {
         // Answer keys under other names.
         assert_eq!(f("Quiz 2 Model Solution", T::Exam), EXAM_SOLUTIONS);
-        assert_eq!(f("Assignment 3 Model Solution", T::Assignment), ASSIGNMENT_SOLUTIONS);
+        assert_eq!(
+            f("Assignment 3 Model Solution", T::Assignment),
+            ASSIGNMENT_SOLUTIONS
+        );
         assert_eq!(f("Model Solution", T::Exam), EXAM_SOLUTIONS);
-        assert_eq!(f("Detailed Solution - Sheet 3", T::Exercise), TUTORIAL_SOLUTIONS);
-        assert_eq!(f("Full Solution Tutorial 4", T::TutorialNotes), TUTORIAL_SOLUTIONS);
+        assert_eq!(
+            f("Detailed Solution - Sheet 3", T::Exercise),
+            TUTORIAL_SOLUTIONS
+        );
+        assert_eq!(
+            f("Full Solution Tutorial 4", T::TutorialNotes),
+            TUTORIAL_SOLUTIONS
+        );
         assert_eq!(f("Solution of Tutorial 5", T::Other), TUTORIAL_SOLUTIONS);
         assert_eq!(f("Solutions of Sheet 3", T::Exercise), TUTORIAL_SOLUTIONS);
         // Not every sheet is a tutorial sheet.
         assert_eq!(f("Lecture 5 - Balance Sheet", T::LectureNotes), LECTURES);
-        assert_eq!(f("Lecture 6 - Statement of Cash Flows and Balance Sheet", T::LectureNotes), LECTURES);
+        assert_eq!(
+            f(
+                "Lecture 6 - Statement of Cash Flows and Balance Sheet",
+                T::LectureNotes
+            ),
+            LECTURES
+        );
         assert_eq!(f("Lecture 11 Sheet Piles", T::LectureSlides), LECTURES);
         assert_eq!(f("Lecture 5 - Sheet 2", T::Exercise), TUTORIALS);
         // Marks and groups are course admin.

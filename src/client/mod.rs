@@ -21,7 +21,9 @@ const REFUSED_BASE_URL: &str = "http://refused.invalid/";
 /// (`localhost`, `127.0.0.1`, `[::1]`) is accepted, so the login can't be sent to
 /// another host by changing the environment.
 pub fn base_url() -> String {
-    resolved_base_url().clone().unwrap_or_else(|_| REFUSED_BASE_URL.to_string())
+    resolved_base_url()
+        .clone()
+        .unwrap_or_else(|_| REFUSED_BASE_URL.to_string())
 }
 
 /// Fails when `CMSDL_BASE_URL` is set to an address that isn't allowed. Called before
@@ -46,7 +48,11 @@ fn resolve_base_url(override_url: Option<&str>) -> Result<String, String> {
         Ok(format!("{}/", url.trim_end_matches('/')))
     } else {
         // Never echo a user name or password that was put in the address.
-        let shown = if url.contains('@') { "(an address containing '@')" } else { url };
+        let shown = if url.contains('@') {
+            "(an address containing '@')"
+        } else {
+            url
+        };
         Err(format!(
             "CMSDL_BASE_URL={shown} is not allowed: it may only point at this computer \
              (http:// or https:// with localhost, 127.0.0.1 or [::1]), without a user name, \
@@ -62,7 +68,10 @@ fn is_allowed_override(url: &str) -> bool {
         return false;
     }
     let lower = url.to_ascii_lowercase();
-    let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else {
+    let Some(rest) = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+    else {
         return false;
     };
 
@@ -120,7 +129,8 @@ impl AuthenticatedClient {
         self.handle.timeout(Duration::from_secs(180))?;
         // Networks that block certificate-revocation servers would otherwise fail
         // every request; the certificate itself is still verified.
-        self.handle.ssl_options(curl::easy::SslOpt::new().revoke_best_effort(true))?;
+        self.handle
+            .ssl_options(curl::easy::SslOpt::new().revoke_best_effort(true))?;
 
         Ok(())
     }
@@ -224,8 +234,16 @@ mod tests {
 
     #[test]
     fn base_url_accepts_this_computer_only() {
-        assert_eq!(resolve_base_url(Some("http://127.0.0.1:3000//")).unwrap(), "http://127.0.0.1:3000/");
-        for url in ["http://localhost:8080", "https://localhost", "http://[::1]:9000/path", "HTTP://LOCALHOST"] {
+        assert_eq!(
+            resolve_base_url(Some("http://127.0.0.1:3000//")).unwrap(),
+            "http://127.0.0.1:3000/"
+        );
+        for url in [
+            "http://localhost:8080",
+            "https://localhost",
+            "http://[::1]:9000/path",
+            "HTTP://LOCALHOST",
+        ] {
             assert!(resolve_base_url(Some(url)).is_ok(), "{url}");
         }
     }

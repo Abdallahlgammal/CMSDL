@@ -41,7 +41,10 @@ impl Fingerprint {
             .duration_since(std::time::UNIX_EPOCH)
             .ok()?
             .as_secs();
-        Some(Self { size: meta.len(), modified })
+        Some(Self {
+            size: meta.len(),
+            modified,
+        })
     }
 }
 
@@ -101,8 +104,17 @@ impl Dedup {
                 {
                     continue;
                 }
-                let fingerprint = size.zip(modified).map(|(size, modified)| Fingerprint { size, modified });
-                skipped.insert(skip.to_lowercase(), Skip { skipped: skip, kept, fingerprint });
+                let fingerprint = size
+                    .zip(modified)
+                    .map(|(size, modified)| Fingerprint { size, modified });
+                skipped.insert(
+                    skip.to_lowercase(),
+                    Skip {
+                        skipped: skip,
+                        kept,
+                        fingerprint,
+                    },
+                );
             }
         }
 
@@ -168,13 +180,23 @@ impl Dedup {
         let save_path = self.save_path.clone();
         let before = self.skipped.len();
         self.skipped.retain(|_, s| {
-            !save_path.join(&s.skipped).exists() && (s.kept.is_empty() || save_path.join(&s.kept).exists())
+            !save_path.join(&s.skipped).exists()
+                && (s.kept.is_empty() || save_path.join(&s.kept).exists())
         });
-        if self.skipped.len() == before { Ok(()) } else { self.save() }
+        if self.skipped.len() == before {
+            Ok(())
+        } else {
+            self.save()
+        }
     }
 
     /// Checks a freshly downloaded file against the other files of its course.
-    pub(crate) fn check(&mut self, course_dir: &Path, new: &Path, order: usize) -> io::Result<Outcome> {
+    pub(crate) fn check(
+        &mut self,
+        course_dir: &Path,
+        new: &Path,
+        order: usize,
+    ) -> io::Result<Outcome> {
         let size = fs::metadata(new)?.len();
 
         if !self.by_size.contains_key(course_dir) {
@@ -186,7 +208,10 @@ impl Dedup {
 
         let mut duplicate = None;
         for (i, known) in same_size.iter().enumerate() {
-            if !same_file(&known.path, new) && known.path.exists() && same_contents(&known.path, new)? {
+            if !same_file(&known.path, new)
+                && known.path.exists()
+                && same_contents(&known.path, new)?
+            {
                 duplicate = Some(i);
                 break;
             }
@@ -240,7 +265,11 @@ impl Dedup {
         }
         self.skipped.insert(
             skipped.to_lowercase(),
-            Skip { skipped, kept, fingerprint },
+            Skip {
+                skipped,
+                kept,
+                fingerprint,
+            },
         );
         self.save()
     }
@@ -283,7 +312,10 @@ fn index_dir(dir: &Path, exclude: &Path) -> HashMap<u64, Vec<Known>> {
             if meta.is_dir() {
                 stack.push(path);
             } else if !same_file(&path, exclude) && !is_tool_file(&path) {
-                index.entry(meta.len()).or_default().push(Known { path, order: None });
+                index
+                    .entry(meta.len())
+                    .or_default()
+                    .push(Known { path, order: None });
             }
         }
     }
@@ -372,8 +404,16 @@ mod tests {
         fs::write(root.join(MANIFEST), "C/Lectures/Using Transitions.pdf\n").unwrap();
         assert!(!Dedup::load(&root).unwrap().is_skipped(&b));
         // An unsafe path is ignored.
-        fs::write(root.join(MANIFEST), "../../x.pdf\tC/Books/Transitions - Book Chapter.pdf\n").unwrap();
-        assert!(!Dedup::load(&root).unwrap().is_skipped(&root.join("../../x.pdf")));
+        fs::write(
+            root.join(MANIFEST),
+            "../../x.pdf\tC/Books/Transitions - Book Chapter.pdf\n",
+        )
+        .unwrap();
+        assert!(
+            !Dedup::load(&root)
+                .unwrap()
+                .is_skipped(&root.join("../../x.pdf"))
+        );
         d.record(&b, &a).unwrap();
 
         // When the kept copy is deleted, the skipped one is wanted again.

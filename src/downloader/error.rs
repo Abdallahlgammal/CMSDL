@@ -30,8 +30,6 @@ pub enum Error {
     )]
     NotAFolder(PathBuf),
 
-    #[error(
-        "another cms_dl run is already downloading into {0}; wait for it to finish"
-    )]
+    #[error("another cms_dl run is already downloading into {0}; wait for it to finish")]
     Locked(PathBuf),
 }

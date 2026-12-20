@@ -47,7 +47,10 @@ pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
     // Columns are found by their header names, so an added or removed column
     // doesn't shift them; only a table without headers is read by position.
     let mut columns = Columns::default();
-    if let Some(header) = document.select(&row_selector).find(|r| !cells_of(*r, "th").is_empty()) {
+    if let Some(header) = document
+        .select(&row_selector)
+        .find(|r| !cells_of(*r, "th").is_empty())
+    {
         let names: Vec<String> = cells_of(header, "th")
             .iter()
             .map(|h| {
@@ -57,7 +60,8 @@ pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
             })
             .collect();
         let find = |want: &[&str]| names.iter().position(|n| want.contains(&n.as_str()));
-        let (Some(course_id), Some(season_id)) = (find(&["id", "courseid"]), find(&["seasonid"])) else {
+        let (Some(course_id), Some(season_id)) = (find(&["id", "courseid"]), find(&["seasonid"]))
+        else {
             return Err(Error::CourseColumnsUnknown(names.join(", ")));
         };
         columns = Columns {
@@ -68,11 +72,15 @@ pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
             season_id,
         };
     }
-    let needed = [Some(columns.title), Some(columns.course_id), Some(columns.season_id)]
-        .into_iter()
-        .flatten()
-        .max()
-        .unwrap_or(0)
+    let needed = [
+        Some(columns.title),
+        Some(columns.course_id),
+        Some(columns.season_id),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+    .unwrap_or(0)
         + 1;
 
     let mut courses_list = Vec::new();
@@ -110,9 +118,10 @@ pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
             // The trailing "(number)" is only dropped when it is this row's course
             // ID; "Seminar (2)" or "Topics (2024)" keep theirs.
             let name = |caps: &regex::Captures<'_>| match caps.name("id") {
-                Some(id) if id.as_str().parse::<i32>().ok() != Some(course_id) => {
-                    raw[caps.name("name").map_or(0, |m| m.start())..].trim().to_string()
-                }
+                Some(id) if id.as_str().parse::<i32>().ok() != Some(course_id) => raw
+                    [caps.name("name").map_or(0, |m| m.start())..]
+                    .trim()
+                    .to_string(),
                 _ => caps["name"].trim().to_string(),
             };
             if let Some(caps) = COURSE_ROW_RE.captures(&raw) {
@@ -130,7 +139,8 @@ pub fn parse_courses(document: &scraper::Html) -> Result<Courses, Error> {
                 .select(&checkbox_selector)
                 .next()
                 .is_some_and(|c| c.value().attr("checked").is_some());
-            course_builder.is_active(ticked || matches!(text.as_str(), "active" | "true" | "yes" | "1"));
+            course_builder
+                .is_active(ticked || matches!(text.as_str(), "active" | "true" | "yes" | "1"));
         }
 
         if let Some(season) = season {
@@ -169,6 +179,12 @@ struct Columns {
 impl Default for Columns {
     /// The order the CMS uses: button, name, active, season, id, season id.
     fn default() -> Self {
-        Self { title: 1, active: Some(2), season: Some(3), course_id: 4, season_id: 5 }
+        Self {
+            title: 1,
+            active: Some(2),
+            season: Some(3),
+            course_id: 4,
+            season_id: 5,
+        }
     }
 }

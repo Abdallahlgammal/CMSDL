@@ -184,7 +184,9 @@ impl DownloadableItem {
         // "data.tar.gz" keeps both parts.
         if let Some(e) = &ext
             && matches!(e.as_str(), "gz" | "bz2" | "xz")
-            && link_stem(download_link).to_ascii_lowercase().ends_with(".tar")
+            && link_stem(download_link)
+                .to_ascii_lowercase()
+                .ends_with(".tar")
         {
             ext = Some(format!("tar.{e}"));
         }
@@ -306,16 +308,54 @@ fn is_invisible(c: char) -> bool {
 fn is_code_extension(ext: &str) -> bool {
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "py" | "ipynb" | "c" | "h" | "cpp" | "hpp" | "cc" | "java" | "js" | "ts" | "m" | "r"
-            | "sql" | "cs" | "go" | "rs" | "kt" | "swift" | "sh" | "asm" | "s" | "v" | "sv"
-            | "vhd" | "vhdl" | "mat" | "pl" | "pro" | "hs" | "ml" | "lisp" | "scm" | "rkt"
-            | "ino" | "php" | "rb" | "lua" | "jl" | "dart" | "scala" | "f90" | "f"
+        "py" | "ipynb"
+            | "c"
+            | "h"
+            | "cpp"
+            | "hpp"
+            | "cc"
+            | "java"
+            | "js"
+            | "ts"
+            | "m"
+            | "r"
+            | "sql"
+            | "cs"
+            | "go"
+            | "rs"
+            | "kt"
+            | "swift"
+            | "sh"
+            | "asm"
+            | "s"
+            | "v"
+            | "sv"
+            | "vhd"
+            | "vhdl"
+            | "mat"
+            | "pl"
+            | "pro"
+            | "hs"
+            | "ml"
+            | "lisp"
+            | "scm"
+            | "rkt"
+            | "ino"
+            | "php"
+            | "rb"
+            | "lua"
+            | "jl"
+            | "dart"
+            | "scala"
+            | "f90"
+            | "f"
     )
 }
 
 /// "my_script.py" is a code file.
 fn looks_like_code_file(name: &str) -> bool {
-    name.rsplit_once('.').is_some_and(|(_, ext)| is_code_extension(ext))
+    name.rsplit_once('.')
+        .is_some_and(|(_, ext)| is_code_extension(ext))
 }
 
 /// Shortens `name` to at most `max` UTF-16 units. The end is kept as well as the
@@ -339,11 +379,20 @@ fn shorten(name: &str, max: usize) -> String {
     let tail_budget = room / 3;
     let head_budget = room - tail_budget;
     let mut head = take_units(&mut name.chars(), head_budget);
-    if let Some(i) = head.rfind(' ').filter(|&i| units(&head[..i]) > head_budget / 2) {
+    if let Some(i) = head
+        .rfind(' ')
+        .filter(|&i| units(&head[..i]) > head_budget / 2)
+    {
         head.truncate(i);
     }
-    let mut tail: String = take_units(&mut name.chars().rev(), tail_budget).chars().rev().collect();
-    if let Some(i) = tail.find(' ').filter(|&i| units(&tail[i..]) > tail_budget / 2) {
+    let mut tail: String = take_units(&mut name.chars().rev(), tail_budget)
+        .chars()
+        .rev()
+        .collect();
+    if let Some(i) = tail
+        .find(' ')
+        .filter(|&i| units(&tail[i..]) > tail_budget / 2)
+    {
         tail = tail[i + 1..].to_string();
     }
     let joined = format!("{}{GAP}{}", head.trim_end(), tail.trim_start());
@@ -419,11 +468,16 @@ fn sanitize_name(name: &str, max_chars: usize, code: bool) -> String {
     };
 
     const RESERVED: [&str; 32] = [
-        "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6",
-        "COM7", "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7",
-        "LPT8", "LPT9", "CONIN$", "CONOUT$", "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³",
+        "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+        "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
+        "LPT9", "CONIN$", "CONOUT$", "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³",
     ];
-    let stem = cleaned.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    let stem = cleaned
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
 
     if cleaned.is_empty() {
         "untitled".to_string()
@@ -809,11 +863,15 @@ fn execute_moves(
         if links.get(from).is_some() {
             links.rename(from, to);
             if let Err(e) = links.save_if_due() {
-                summary.warnings.push(format!("could not save the link list: {e}"));
+                summary
+                    .warnings
+                    .push(format!("could not save the link list: {e}"));
             }
         }
         if let Err(e) = dedup.moved(from, to) {
-            summary.warnings.push(format!("could not update the duplicate list: {e}"));
+            summary
+                .warnings
+                .push(format!("could not update the duplicate list: {e}"));
         }
         summary.moved += 1;
         if let Some(dir) = from.parent() {
@@ -859,7 +917,8 @@ fn clean_old_course_dirs(
 ) {
     let mut old_dirs = BTreeSet::new();
     for (from, to) in moves {
-        if let (Some(old), Some(new)) = (course_dir_of(from, save_path), course_dir_of(to, save_path))
+        if let (Some(old), Some(new)) =
+            (course_dir_of(from, save_path), course_dir_of(to, save_path))
             && path_key(&old) != path_key(&new)
             && !current.contains(&path_key(&old))
             && !from.exists()
@@ -882,13 +941,21 @@ fn clean_old_course_dirs(
 /// you edited since this tool wrote it is left alone; the CMS text goes next to it
 /// as "<name> (CMS).txt".
 fn write_descriptions(descriptions: &[TextFile], links: &mut links::Links, summary: &mut Summary) {
-    for TextFile { path, text, key, course } in descriptions {
+    for TextFile {
+        path,
+        text,
+        key,
+        course,
+    } in descriptions
+    {
         let hash = links::text_hash(text.as_bytes());
         let mut path = path.clone();
         let old = fs::read(&path).ok();
         if let Some(old) = &old
             && links.get(&path).is_some()
-            && links.hash(&path).is_some_and(|h| h != links::text_hash(old))
+            && links
+                .hash(&path)
+                .is_some_and(|h| h != links::text_hash(old))
         {
             links.remove(&path);
             path = with_suffix(&path, " (CMS)");
@@ -906,7 +973,10 @@ fn write_descriptions(descriptions: &[TextFile], links: &mut links::Links, summa
                 summary.descriptions += 1;
             }
             Err(e) => summary.failed.push((
-                path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
                 format!("could not save text: {e}"),
             )),
         }
@@ -1063,7 +1133,11 @@ fn text_key(item: &DownloadableItem) -> String {
 
 /// The key notes had before items' numbers were used (and still have without one).
 fn legacy_text_key(item: &DownloadableItem) -> String {
-    let what = if item.link.is_empty() { item.title.trim().to_lowercase() } else { item.link.clone() };
+    let what = if item.link.is_empty() {
+        item.title.trim().to_lowercase()
+    } else {
+        item.link.clone()
+    };
     links::normalize_link(&format!("text:{what}"))
 }
 
@@ -1172,7 +1246,9 @@ fn describe_status(status: u32) -> String {
     match status {
         401 => "the CMS refused access to this file (HTTP 401)".to_string(),
         403 => "access denied by the CMS (HTTP 403)".to_string(),
-        404 | 410 => format!("no longer on the CMS (HTTP {status}); the professor may have removed it"),
+        404 | 410 => {
+            format!("no longer on the CMS (HTTP {status}); the professor may have removed it")
+        }
         s => format!("the CMS answered HTTP {s}"),
     }
 }
@@ -1206,14 +1282,18 @@ fn start_next_download(
 
         let label = item.label();
         let Some(target) = item.target.clone() else {
-            summary.failed.push((label, "no file name could be worked out".to_string()));
+            summary
+                .failed
+                .push((label, "no file name could be worked out".to_string()));
             continue;
         };
 
         if let Some(parent) = target.parent()
             && let Err(e) = fs::create_dir_all(parent)
         {
-            summary.failed.push((label, format!("could not create folder: {e}")));
+            summary
+                .failed
+                .push((label, format!("could not create folder: {e}")));
             continue;
         }
 
@@ -1221,7 +1301,9 @@ fn start_next_download(
         let file = match File::create(&part) {
             Ok(f) => f,
             Err(e) => {
-                summary.failed.push((label, format!("could not create file: {e}")));
+                summary
+                    .failed
+                    .push((label, format!("could not create file: {e}")));
                 continue;
             }
         };
@@ -1284,7 +1366,9 @@ fn start_next_download(
                     let _ = multi.remove2(handle);
                     let _ = fs::remove_file(&part);
                     finish_bar(&pb, format!("Failed: could not start download: {e}"));
-                    summary.failed.push((label, format!("could not start download: {e}")));
+                    summary
+                        .failed
+                        .push((label, format!("could not start download: {e}")));
                     continue;
                 }
                 handles.insert(*token, handle);
@@ -1294,7 +1378,9 @@ fn start_next_download(
             Err(e) => {
                 let _ = fs::remove_file(&part);
                 finish_bar(&pb, format!("Failed: could not start download: {e}"));
-                summary.failed.push((label, format!("could not start download: {e}")));
+                summary
+                    .failed
+                    .push((label, format!("could not start download: {e}")));
             }
         }
     }
@@ -1329,7 +1415,9 @@ fn finish_success(
     let Some(mut target) = item.target.clone() else {
         let _ = fs::remove_file(&handler.part_path);
         finish_bar(&handler.pb, "Failed: no file name");
-        summary.failed.push((item.label(), "no file name could be worked out".to_string()));
+        summary
+            .failed
+            .push((item.label(), "no file name could be worked out".to_string()));
         return;
     };
 
@@ -1350,12 +1438,19 @@ fn finish_success(
     // (and then remembered as downloaded).
     // Where the file actually came from: a CMS link may forward to another site.
     let external = !same_origin(done.final_url.unwrap_or(&item.url), origin);
-    if let Some(problem) = bad_response(&handler.part_path, item.download_link.as_deref(), content_type) {
+    if let Some(problem) = bad_response(
+        &handler.part_path,
+        item.download_link.as_deref(),
+        content_type,
+    ) {
         if external {
             // A link to a web page elsewhere (a video, a shared folder): nothing to
             // download, but worth knowing about.
             let _ = fs::remove_file(&handler.part_path);
-            let reason = format!("this link opens a web page, not a file; open it in a browser: {}", item.url);
+            let reason = format!(
+                "this link opens a web page, not a file; open it in a browser: {}",
+                item.url
+            );
             finish_bar(&handler.pb, format!("Not a file: {reason}"));
             summary.unavailable.push((item.label(), reason));
             return;
@@ -1396,7 +1491,11 @@ fn finish_success(
         && let (_, Some(ext)) = split_name(&target)
         && looks_truncated(&handler.part_path, &ext)
     {
-        return fail(handler, summary, "the download was cut off before the end".to_string());
+        return fail(
+            handler,
+            summary,
+            "the download was cut off before the end".to_string(),
+        );
     }
 
     // Free when the run was planned; never replace a file that appeared since.
@@ -1404,7 +1503,10 @@ fn finish_success(
         return fail(
             handler,
             summary,
-            format!("a file named {} appeared during the run; run again", target.display()),
+            format!(
+                "a file named {} appeared during the run; run again",
+                target.display()
+            ),
         );
     }
     if let Err(e) = rename_with_retry(&handler.part_path, &target) {
@@ -1417,7 +1519,9 @@ fn finish_success(
 
     links.set_in(&target, &item.link, Some(&course_key(&item.course)));
     if let Err(e) = links.save_if_due() {
-        summary.warnings.push(format!("could not save the link list: {e}"));
+        summary
+            .warnings
+            .push(format!("could not save the link list: {e}"));
     }
 
     let size = human_size(handler.downloaded_size as f64);
@@ -1431,7 +1535,10 @@ fn finish_success(
     match dedup.check(&item.course_dir, &target, item.order) {
         Ok(dedup::Outcome::DuplicateOf(kept)) => {
             summary.duplicates += 1;
-            finish_bar(&handler.pb, format!("Skipped: identical to {}", name(&kept)));
+            finish_bar(
+                &handler.pb,
+                format!("Skipped: identical to {}", name(&kept)),
+            );
         }
         Ok(dedup::Outcome::Replaced(removed)) => {
             // The removed copy was already counted when it finished; this file takes
@@ -1472,8 +1579,8 @@ fn bad_response(part: &Path, link: Option<&str>, content_type: Option<&str>) -> 
         .and_then(link_extension)
         .is_some_and(|e| matches!(e.as_str(), "htm" | "html"));
     let page_message = "the CMS sent a web page instead of the file (expired login?)";
-    let says_html = content_type
-        .is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("text/html"));
+    let says_html =
+        content_type.is_some_and(|t| t.trim().to_ascii_lowercase().starts_with("text/html"));
     if says_html && !expects_html {
         return Some(page_message.to_string());
     }
@@ -1481,7 +1588,9 @@ fn bad_response(part: &Path, link: Option<&str>, content_type: Option<&str>) -> 
         return None;
     }
 
-    let bytes = head[..n].strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&head[..n]);
+    let bytes = head[..n]
+        .strip_prefix(b"\xEF\xBB\xBF")
+        .unwrap_or(&head[..n]);
     let text = String::from_utf8_lossy(bytes).trim_start().to_lowercase();
     let is_page = text.starts_with("<!doctype html")
         || text.starts_with("<html")
@@ -1517,18 +1626,127 @@ fn is_script_link(link: &str) -> bool {
 fn is_safe_served(ext: &str) -> bool {
     matches!(
         ext,
-        "pdf" | "ppt" | "pptx" | "pps" | "ppsx" | "doc" | "docx" | "xls" | "xlsx" | "csv" | "txt"
-            | "rtf" | "odt" | "ods" | "odp" | "md" | "tex" | "bib" | "epub" | "zip" | "rar" | "7z"
-            | "tar" | "gz" | "tgz" | "bz2" | "xz" | "png" | "jpg" | "jpeg" | "gif" | "bmp" | "svg"
-            | "webp" | "tif" | "tiff" | "heic" | "mp4" | "mkv" | "avi" | "mov" | "wmv" | "webm"
-            | "m4v" | "mp3" | "wav" | "m4a" | "ogg" | "flac" | "aac" | "json" | "xml" | "yaml"
-            | "yml" | "ini" | "cfg" | "log" | "dat" | "mat" | "slx" | "mdl" | "m" | "ipynb" | "py"
-            | "c" | "h" | "cpp" | "hpp" | "cc" | "java" | "r" | "sql" | "cs" | "go" | "rs" | "kt"
-            | "swift" | "asm" | "s" | "v" | "sv" | "vhd" | "vhdl" | "pl" | "pro" | "hs" | "ino"
-            | "pkt" | "circ" | "asc" | "sch" | "brd" | "kicad_pcb" | "dwg" | "dxf" | "stl"
-            | "step" | "stp" | "sldprt" | "sldasm" | "f3d" | "drawio" | "vsdx" | "mpp" | "one"
-            | "accdb" | "sav" | "dta" | "rds" | "rmd" | "qmd" | "nb" | "mw" | "ggb" | "pbix"
-            | "twbx" | "psd" | "ai" | "xd" | "fig" | "sketch"
+        "pdf"
+            | "ppt"
+            | "pptx"
+            | "pps"
+            | "ppsx"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "csv"
+            | "txt"
+            | "rtf"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "md"
+            | "tex"
+            | "bib"
+            | "epub"
+            | "zip"
+            | "rar"
+            | "7z"
+            | "tar"
+            | "gz"
+            | "tgz"
+            | "bz2"
+            | "xz"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "bmp"
+            | "svg"
+            | "webp"
+            | "tif"
+            | "tiff"
+            | "heic"
+            | "mp4"
+            | "mkv"
+            | "avi"
+            | "mov"
+            | "wmv"
+            | "webm"
+            | "m4v"
+            | "mp3"
+            | "wav"
+            | "m4a"
+            | "ogg"
+            | "flac"
+            | "aac"
+            | "json"
+            | "xml"
+            | "yaml"
+            | "yml"
+            | "ini"
+            | "cfg"
+            | "log"
+            | "dat"
+            | "mat"
+            | "slx"
+            | "mdl"
+            | "m"
+            | "ipynb"
+            | "py"
+            | "c"
+            | "h"
+            | "cpp"
+            | "hpp"
+            | "cc"
+            | "java"
+            | "r"
+            | "sql"
+            | "cs"
+            | "go"
+            | "rs"
+            | "kt"
+            | "swift"
+            | "asm"
+            | "s"
+            | "v"
+            | "sv"
+            | "vhd"
+            | "vhdl"
+            | "pl"
+            | "pro"
+            | "hs"
+            | "ino"
+            | "pkt"
+            | "circ"
+            | "asc"
+            | "sch"
+            | "brd"
+            | "kicad_pcb"
+            | "dwg"
+            | "dxf"
+            | "stl"
+            | "step"
+            | "stp"
+            | "sldprt"
+            | "sldasm"
+            | "f3d"
+            | "drawio"
+            | "vsdx"
+            | "mpp"
+            | "one"
+            | "accdb"
+            | "sav"
+            | "dta"
+            | "rds"
+            | "rmd"
+            | "qmd"
+            | "nb"
+            | "mw"
+            | "ggb"
+            | "pbix"
+            | "twbx"
+            | "psd"
+            | "ai"
+            | "xd"
+            | "fig"
+            | "sketch"
     )
 }
 
@@ -1538,9 +1756,33 @@ fn is_known_extension(ext: &str) -> bool {
         || is_code_extension(ext)
         || matches!(
             ext,
-            "htm" | "html" | "exe" | "msi" | "jar" | "apk" | "dmg" | "iso" | "img" | "bat"
-                | "cmd" | "ps1" | "vbs" | "js" | "sh" | "deb" | "rpm" | "bin" | "hex" | "elf"
-                | "ova" | "vmdk" | "pcap" | "pcapng" | "sav" | "lnk" | "url"
+            "htm"
+                | "html"
+                | "exe"
+                | "msi"
+                | "jar"
+                | "apk"
+                | "dmg"
+                | "iso"
+                | "img"
+                | "bat"
+                | "cmd"
+                | "ps1"
+                | "vbs"
+                | "js"
+                | "sh"
+                | "deb"
+                | "rpm"
+                | "bin"
+                | "hex"
+                | "elf"
+                | "ova"
+                | "vmdk"
+                | "pcap"
+                | "pcapng"
+                | "sav"
+                | "lnk"
+                | "url"
         )
 }
 
@@ -1552,11 +1794,16 @@ fn disposition_filename(disposition: &str) -> Option<String> {
     while !rest.is_empty() {
         let (param, after) = split_param(rest);
         rest = after;
-        let Some((name, value)) = param.split_once('=') else { continue };
+        let Some((name, value)) = param.split_once('=') else {
+            continue;
+        };
         let value = value.trim();
         match name.trim().to_ascii_lowercase().as_str() {
             "filename" => {
-                let v = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
+                let v = value
+                    .strip_prefix('"')
+                    .and_then(|v| v.strip_suffix('"'))
+                    .unwrap_or(value);
                 plain = Some(v.replace("\\\"", "\"").replace("\\\\", "\\"));
             }
             "filename*" => {
@@ -1592,7 +1839,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%'
-            && let Some(byte) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
+            && let Some(byte) = s
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
         {
             out.push(byte);
             i += 3;
@@ -1644,7 +1893,9 @@ fn served_extension(disposition: Option<&str>, content_type: Option<&str>) -> Op
 /// The file type from the first bytes of the file, for a server that says nothing.
 fn sniff_extension(path: &Path) -> Option<String> {
     let mut head = [0u8; 4096];
-    let n = File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head)).ok()?;
+    let n = File::open(path)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+        .ok()?;
     let head = &head[..n];
     let has = |needle: &[u8]| head.windows(needle.len()).any(|w| w == needle);
     let ext = if head.starts_with(b"%PDF") {
@@ -1709,14 +1960,23 @@ fn looks_truncated(path: &Path, ext: &str) -> bool {
 /// The name for a file once the server said what it is: `ext` instead of the
 /// link's own (`old_ext`), not doubled ("Notes.pdf" stays "Notes.pdf"), and through
 /// the same reservations as planning, so no other item's name is taken.
-fn served_name(target: &Path, old_ext: Option<&str>, ext: &str, taken: &mut HashSet<String>) -> PathBuf {
+fn served_name(
+    target: &Path,
+    old_ext: Option<&str>,
+    ext: &str,
+    taken: &mut HashSet<String>,
+) -> PathBuf {
     let strip = |name: &str, ext: &str| -> Option<String> {
         let suffix = format!(".{ext}");
         let i = name.len().checked_sub(suffix.len())?;
         (name.is_char_boundary(i) && name[i..].eq_ignore_ascii_case(&suffix))
             .then(|| name[..i].trim_end().to_string())
     };
-    let name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = target
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let mut stem = old_ext.and_then(|old| strip(&name, old)).unwrap_or(name);
     while let Some(shorter) = strip(&stem, ext) {
         stem = shorter;
@@ -1754,11 +2014,18 @@ fn parse_retry_after(value: &str, now: std::time::SystemTime) -> Option<u64> {
         return Some(secs);
     }
     // "Day, DD Mon YYYY HH:MM:SS GMT"
-    let parts: Vec<&str> = value.split([' ', ',', ':']).filter(|p| !p.is_empty()).collect();
-    let [_, day, month, year, h, m, s, ..] = parts.as_slice() else { return None };
-    let month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-        .iter()
-        .position(|n| month.eq_ignore_ascii_case(n))? as i64
+    let parts: Vec<&str> = value
+        .split([' ', ',', ':'])
+        .filter(|p| !p.is_empty())
+        .collect();
+    let [_, day, month, year, h, m, s, ..] = parts.as_slice() else {
+        return None;
+    };
+    let month = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ]
+    .iter()
+    .position(|n| month.eq_ignore_ascii_case(n))? as i64
         + 1;
     let (y, d): (i64, i64) = (year.parse().ok()?, day.parse().ok()?);
     // Days since 1970-01-01 (Howard Hinnant's days_from_civil).
@@ -1769,7 +2036,10 @@ fn parse_retry_after(value: &str, now: std::time::SystemTime) -> Option<u64> {
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    let at = days * 86_400 + h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60 + s.parse::<i64>().ok()?;
+    let at = days * 86_400
+        + h.parse::<i64>().ok()? * 3600
+        + m.parse::<i64>().ok()? * 60
+        + s.parse::<i64>().ok()?;
     let now = now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
     Some(at.saturating_sub(now).max(0) as u64)
 }
@@ -1789,7 +2059,10 @@ fn size_limit(configured: Option<usize>) -> Option<usize> {
 fn login_still_works(origin: &str, credentials: &Credentials) -> bool {
     let check = || -> Result<u32, curl::Error> {
         let mut easy = curl::easy::Easy::new();
-        easy.url(&format!("{}/apps/student/HomePageStn.aspx", origin.trim_end_matches('/')))?;
+        easy.url(&format!(
+            "{}/apps/student/HomePageStn.aspx",
+            origin.trim_end_matches('/')
+        ))?;
         easy.http_auth(Auth::new().ntlm(true))?;
         easy.username(&credentials.username)?;
         easy.password(&credentials.password)?;
@@ -1812,15 +2085,22 @@ fn login_still_works(origin: &str, credentials: &Credentials) -> bool {
 fn is_video_site(url: &str) -> bool {
     let host = url
         .split_once("://")
-        .map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""))
+        .map_or("", |(_, rest)| {
+            rest.split(['/', '?', '#']).next().unwrap_or("")
+        })
         .rsplit('@')
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
     let host = host.split(':').next().unwrap_or("");
-    ["youtube.com", "youtu.be", "vimeo.com", "youtube-nocookie.com"]
-        .iter()
-        .any(|site| host == *site || host.ends_with(&format!(".{site}")))
+    [
+        "youtube.com",
+        "youtu.be",
+        "vimeo.com",
+        "youtube-nocookie.com",
+    ]
+    .iter()
+    .any(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
 /// Antivirus and sync tools briefly lock new files on Windows; try a few times.
@@ -1896,7 +2176,9 @@ fn download_from(
 
     let mut dedup = dedup::Dedup::load(&save_path)?;
     if let Err(e) = dedup.prune() {
-        summary.warnings.push(format!("could not update the duplicate list: {e}"));
+        summary
+            .warnings
+            .push(format!("could not update the duplicate list: {e}"));
     }
     let mut links = links::Links::load(&save_path)?;
     summary.warnings.append(&mut links.warnings);
@@ -1906,10 +2188,15 @@ fn download_from(
     let marker = save_path.join(RUNNING_MARKER);
     let adopt = marker.exists() || !links.existed;
     if let Err(e) = fs::write(&marker, b"") {
-        summary.warnings.push(format!("could not create {}: {e}", marker.display()));
+        summary
+            .warnings
+            .push(format!("could not create {}: {e}", marker.display()));
     }
 
-    if let Some(n) = options.max_concurrency.filter(|n| !(1..=MAX_CONCURRENCY).contains(n)) {
+    if let Some(n) = options
+        .max_concurrency
+        .filter(|n| !(1..=MAX_CONCURRENCY).contains(n))
+    {
         summary.warnings.push(format!(
             "max_concurrency = {n} in the config is outside 1 to {MAX_CONCURRENCY}; used {}",
             n.clamp(1, MAX_CONCURRENCY)
@@ -1927,10 +2214,18 @@ fn download_from(
         ));
     }
 
-    execute_moves(&plan.moves, &save_path, &mut links, &mut dedup, &mut summary);
+    execute_moves(
+        &plan.moves,
+        &save_path,
+        &mut links,
+        &mut dedup,
+        &mut summary,
+    );
     for (from, to) in &plan.skip_moves {
         if let Err(e) = dedup.rename_skipped(from, to) {
-            summary.warnings.push(format!("could not update the duplicate list: {e}"));
+            summary
+                .warnings
+                .push(format!("could not update the duplicate list: {e}"));
         }
         links.rename(from, to);
     }
@@ -2021,7 +2316,9 @@ fn download_from(
                     // The item went with the handle: report it rather than lose it.
                     let _ = fs::remove_file(&part);
                     if let Some(label) = label {
-                        summary.failed.push((label, format!("download engine error: {e}")));
+                        summary
+                            .failed
+                            .push((label, format!("download engine error: {e}")));
                     }
                     engine_error = Some(e.to_string());
                     break 'run;
@@ -2041,7 +2338,15 @@ fn download_from(
                     final_url: final_url.as_deref(),
                     length_known,
                 };
-                finish_success(handler, &done, origin, &mut taken, &mut dedup, &mut links, &mut summary);
+                finish_success(
+                    handler,
+                    &done,
+                    origin,
+                    &mut taken,
+                    &mut dedup,
+                    &mut links,
+                    &mut summary,
+                );
                 continue;
             }
 
@@ -2093,7 +2398,10 @@ fn download_from(
                 refused_in_a_row = 0;
             }
 
-            let too_big = handler.error_msg.as_deref().is_some_and(|m| m.starts_with(TOO_BIG));
+            let too_big = handler
+                .error_msg
+                .as_deref()
+                .is_some_and(|m| m.starts_with(TOO_BIG));
             if is_retryable(transient, aborted, status) && item.attempts + 1 < MAX_ATTEMPTS {
                 summary.retries += 1;
                 finish_bar(&handler.pb, format!("{reason}; will retry"));
@@ -2117,9 +2425,7 @@ fn download_from(
         if !handles.is_empty() {
             let waited = match multi.get_timeout() {
                 Ok(Some(duration)) if duration == Duration::ZERO => Ok(0),
-                Ok(Some(duration)) => {
-                    multi.wait(&mut [], duration.min(Duration::from_millis(250)))
-                }
+                Ok(Some(duration)) => multi.wait(&mut [], duration.min(Duration::from_millis(250))),
                 Ok(None) => multi.wait(&mut [], Duration::from_millis(100)),
                 Err(e) => Err(e),
             };
@@ -2133,7 +2439,9 @@ fn download_from(
     // Anything still running or waiting when the run had to stop.
     let stop_reason = match &engine_error {
         Some(e) => {
-            summary.warnings.push(format!("the download engine failed: {e}"));
+            summary
+                .warnings
+                .push(format!("the download engine failed: {e}"));
             Some("not finished: the download engine failed".to_string())
         }
         None if summary.login_rejected => {
@@ -2162,7 +2470,9 @@ fn download_from(
             let _ = fs::remove_file(&marker);
         }
         Ok(()) => {}
-        Err(e) => summary.warnings.push(format!("could not save the link list: {e}")),
+        Err(e) => summary
+            .warnings
+            .push(format!("could not save the link list: {e}")),
     }
 
     Ok(summary)

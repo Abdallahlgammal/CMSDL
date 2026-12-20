@@ -160,11 +160,20 @@ fn a_new_file_with_a_taken_title_is_not_called_an_update() {
     fake_download(&base, &plan);
 
     // A second, different "Lecture 1" appears while the first is still listed.
-    content.insert(course("Winter 2026"), vec![file("Lecture 1", a), file("Lecture 1", b)]);
+    content.insert(
+        course("Winter 2026"),
+        vec![file("Lecture 1", a), file("Lecture 1", b)],
+    );
     let (plan, _) = plan_for(&base, &content);
     assert_eq!(plan.queue.len(), 1);
     assert!(!plan.queue[0].is_update);
-    assert!(plan.queue[0].target.as_ref().unwrap().ends_with("Lectures/Lecture 1 (2).pdf"));
+    assert!(
+        plan.queue[0]
+            .target
+            .as_ref()
+            .unwrap()
+            .ends_with("Lectures/Lecture 1 (2).pdf")
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -192,7 +201,10 @@ fn moves_files_when_their_folder_changes() {
     execute_moves(&plan.moves, &base, &mut links, &mut dedup, &mut summary);
     assert_eq!(summary.moved, 1);
     assert!(new.exists() && !old.exists());
-    assert!(!base.join("Winter 2026/CSEN303 - Old Name").exists(), "empty folders removed");
+    assert!(
+        !base.join("Winter 2026/CSEN303 - Old Name").exists(),
+        "empty folders removed"
+    );
     assert_eq!(links.get(&new), Some(lid(link).as_str()));
     assert_eq!(links.get(&old), None);
     links.save().unwrap();
@@ -230,7 +242,11 @@ fn a_file_two_courses_share_is_saved_in_both_and_never_moved_between_them() {
     let mut only_b = CourseContent::new();
     only_b.insert(other_course(), vec![file("Lecture 1", link)]);
     let (plan, _) = plan_for(&base, &only_b);
-    assert!(plan.moves.is_empty() && plan.queue.is_empty(), "{:?}", plan.moves);
+    assert!(
+        plan.moves.is_empty() && plan.queue.is_empty(),
+        "{:?}",
+        plan.moves
+    );
     assert_eq!(plan.up_to_date, 1);
 
     // The first course drops the item: still not moved into the second course.
@@ -251,11 +267,18 @@ fn a_renamed_semester_moves_files_instead_of_downloading_them_again() {
 
     // Same course and season IDs, new semester name.
     let mut renamed = CourseContent::new();
-    renamed.insert(course("Winter Semester 2026"), vec![file("Lecture 1", link)]);
+    renamed.insert(
+        course("Winter Semester 2026"),
+        vec![file("Lecture 1", link)],
+    );
     let (plan, _) = plan_for(&base, &renamed);
     assert!(plan.queue.is_empty(), "must not download again");
     assert_eq!(plan.moves.len(), 1);
-    assert!(plan.moves[0].1.starts_with(base.join("Winter Semester 2026")));
+    assert!(
+        plan.moves[0]
+            .1
+            .starts_with(base.join("Winter Semester 2026"))
+    );
 
     // A retake in another semester (other season ID) is a different course.
     let mut retake = course("Spring 2027");
@@ -274,7 +297,10 @@ fn same_upload_listed_twice_is_downloaded_once() {
     let mut content = CourseContent::new();
     content.insert(
         course("Winter 2026"),
-        vec![file("Lecture 1", "/Uploads/l1.pdf"), file("Lecture 1 again", "/Uploads/L1.PDF")],
+        vec![
+            file("Lecture 1", "/Uploads/l1.pdf"),
+            file("Lecture 1 again", "/Uploads/L1.PDF"),
+        ],
     );
     let (plan, _) = plan_for(&base, &content);
     assert_eq!(plan.queue.len(), 1);
@@ -343,22 +369,64 @@ fn saves_and_refreshes_descriptions() {
 #[test]
 fn link_identity_ignores_host_and_case() {
     // A cache-busting query on a file link is not part of its identity...
-    assert_eq!(link_id("https://cms.giu-uni.de/Uploads/a.pdf?x=1#p2"), "/uploads/a.pdf");
+    assert_eq!(
+        link_id("https://cms.giu-uni.de/Uploads/a.pdf?x=1#p2"),
+        "/uploads/a.pdf"
+    );
     // ...but a download script needs its query.
-    assert_eq!(link_id("https://cms.giu-uni.de/dl.aspx?id=5"), "/dl.aspx?id=5");
-    assert!(same_origin("https://CMS.giu-uni.de:443/Uploads/a.pdf", "https://cms.giu-uni.de"));
-    assert!(!same_origin("https://drive.google.com/x", "https://cms.giu-uni.de"));
-    assert!(!same_origin("http://cms.giu-uni.de/x", "https://cms.giu-uni.de"));
-    assert!(!same_origin("https://cms.giu-uni.de.evil.com/x", "https://cms.giu-uni.de"));
+    assert_eq!(
+        link_id("https://cms.giu-uni.de/dl.aspx?id=5"),
+        "/dl.aspx?id=5"
+    );
+    assert!(same_origin(
+        "https://CMS.giu-uni.de:443/Uploads/a.pdf",
+        "https://cms.giu-uni.de"
+    ));
+    assert!(!same_origin(
+        "https://drive.google.com/x",
+        "https://cms.giu-uni.de"
+    ));
+    assert!(!same_origin(
+        "http://cms.giu-uni.de/x",
+        "https://cms.giu-uni.de"
+    ));
+    assert!(!same_origin(
+        "https://cms.giu-uni.de.evil.com/x",
+        "https://cms.giu-uni.de"
+    ));
     assert!(same_origin("http://h:80/x", "http://h"));
-    assert!(!same_origin("https://cms.giu-uni.de:8443/x", "https://cms.giu-uni.de"));
-    assert!(!same_origin("https://evil.com?x=cms.giu-uni.de", "https://cms.giu-uni.de"));
-    assert!(!same_origin("https://evil.com#cms.giu-uni.de", "https://cms.giu-uni.de"));
-    assert_eq!(link_id("https://cms.giu-uni.de/Uploads/a.pdf#page=2"), "/uploads/a.pdf");
-    assert_eq!(link_id("https://cms.giu-uni.de/Uploads/a b.pdf"), "/uploads/a%20b.pdf");
-    assert_eq!(link_id("https://cms.giu-uni.de/get.php?id=1"), "/get.php?id=1");
-    assert_eq!(link_id("https://cms.giu-uni.de/f.ashx?id=2"), "/f.ashx?id=2");
-    assert_eq!(link_id("http://127.0.0.1:8765/Uploads/a.pdf"), "/uploads/a.pdf");
+    assert!(!same_origin(
+        "https://cms.giu-uni.de:8443/x",
+        "https://cms.giu-uni.de"
+    ));
+    assert!(!same_origin(
+        "https://evil.com?x=cms.giu-uni.de",
+        "https://cms.giu-uni.de"
+    ));
+    assert!(!same_origin(
+        "https://evil.com#cms.giu-uni.de",
+        "https://cms.giu-uni.de"
+    ));
+    assert_eq!(
+        link_id("https://cms.giu-uni.de/Uploads/a.pdf#page=2"),
+        "/uploads/a.pdf"
+    );
+    assert_eq!(
+        link_id("https://cms.giu-uni.de/Uploads/a b.pdf"),
+        "/uploads/a%20b.pdf"
+    );
+    assert_eq!(
+        link_id("https://cms.giu-uni.de/get.php?id=1"),
+        "/get.php?id=1"
+    );
+    assert_eq!(
+        link_id("https://cms.giu-uni.de/f.ashx?id=2"),
+        "/f.ashx?id=2"
+    );
+    assert_eq!(
+        link_id("http://127.0.0.1:8765/Uploads/a.pdf"),
+        "/uploads/a.pdf"
+    );
     assert_eq!(link_id("/Uploads/a.pdf"), "/uploads/a.pdf");
 }
 
@@ -367,7 +435,11 @@ fn rejects_login_pages_and_empty_files() {
     let base = test_dir("badresp");
     let f = base.join("x.part");
     fs::write(&f, b"  <!DOCTYPE html><html><body>Login</body></html>").unwrap();
-    assert!(bad_response(&f, Some("/Uploads/a.pdf"), None).unwrap().contains("web page"));
+    assert!(
+        bad_response(&f, Some("/Uploads/a.pdf"), None)
+            .unwrap()
+            .contains("web page")
+    );
     assert!(bad_response(&f, Some("/Uploads/a.html"), None).is_none());
     fs::write(&f, b"\xEF\xBB\xBF\r\n<head><title>Sign in</title></head>").unwrap();
     assert!(bad_response(&f, Some("/Uploads/a.pdf"), None).is_some());
@@ -382,8 +454,12 @@ fn rejects_login_pages_and_empty_files() {
     fs::write(&f, b"Please sign in").unwrap();
     assert!(bad_response(&f, Some("/Uploads/a.pdf"), Some("text/html; charset=utf-8")).is_some());
     assert!(bad_response(&f, Some("/Uploads/a.pdf"), Some("application/pdf")).is_none());
-    fs::write(&f, b"<?xml version=\"1.0\"?>
-<html><body>Login</body></html>").unwrap();
+    fs::write(
+        &f,
+        b"<?xml version=\"1.0\"?>
+<html><body>Login</body></html>",
+    )
+    .unwrap();
     assert!(bad_response(&f, Some("/Uploads/a.pdf"), None).is_some());
     fs::write(&f, b"%PDF-1.7 ...").unwrap();
     assert!(bad_response(&f, Some("/Uploads/a.pdf"), None).is_none());
@@ -392,17 +468,45 @@ fn rejects_login_pages_and_empty_files() {
 
 #[test]
 fn splits_names_only_on_real_extensions() {
-    assert_eq!(split_name(Path::new("data.tar.gz")), ("data".into(), Some("tar.gz".into())));
-    assert_eq!(split_name(Path::new("Week 3.5a")), ("Week 3.5a".into(), None));
+    assert_eq!(
+        split_name(Path::new("data.tar.gz")),
+        ("data".into(), Some("tar.gz".into()))
+    );
+    assert_eq!(
+        split_name(Path::new("Week 3.5a")),
+        ("Week 3.5a".into(), None)
+    );
     assert_eq!(split_name(Path::new("Fig.1b")), ("Fig.1b".into(), None));
-    assert_eq!(split_name(Path::new("a.7z")), ("a".into(), Some("7z".into())));
+    assert_eq!(
+        split_name(Path::new("a.7z")),
+        ("a".into(), Some("7z".into()))
+    );
     assert_eq!(link_extension("/Uploads/v1.2"), None);
-    assert_eq!(split_name(Path::new("a/Lecture 5.pdf")), ("Lecture 5".into(), Some("pdf".into())));
-    assert_eq!(split_name(Path::new("a/1. Introduction")), ("1. Introduction".into(), None));
-    assert_eq!(with_suffix(Path::new("a/Notes.docx"), " (2)"), PathBuf::from("a/Notes (2).docx"));
-    assert_eq!(with_suffix(Path::new("a/Notes 3.1"), " (2)"), PathBuf::from("a/Notes 3.1 (2)"));
-    let item = DownloadableItem::new(course("Winter 2026"), file("Lecture 5.PDF", "/Uploads/x.pdf"));
-    assert!(item.path(Path::new("out")).unwrap().ends_with("Lectures/Lecture 5.pdf"));
+    assert_eq!(
+        split_name(Path::new("a/Lecture 5.pdf")),
+        ("Lecture 5".into(), Some("pdf".into()))
+    );
+    assert_eq!(
+        split_name(Path::new("a/1. Introduction")),
+        ("1. Introduction".into(), None)
+    );
+    assert_eq!(
+        with_suffix(Path::new("a/Notes.docx"), " (2)"),
+        PathBuf::from("a/Notes (2).docx")
+    );
+    assert_eq!(
+        with_suffix(Path::new("a/Notes 3.1"), " (2)"),
+        PathBuf::from("a/Notes 3.1 (2)")
+    );
+    let item = DownloadableItem::new(
+        course("Winter 2026"),
+        file("Lecture 5.PDF", "/Uploads/x.pdf"),
+    );
+    assert!(
+        item.path(Path::new("out"))
+            .unwrap()
+            .ends_with("Lectures/Lecture 5.pdf")
+    );
 }
 
 #[test]
@@ -441,7 +545,10 @@ fn writes_video_lists_once() {
     let base = test_dir("videos");
     let dir = base.join("Winter 2026/C");
     let mut videos = BTreeMap::new();
-    videos.insert(dir.clone(), vec![("Unit 6".to_string(), "https://x/a.mp4".to_string())]);
+    videos.insert(
+        dir.clone(),
+        vec![("Unit 6".to_string(), "https://x/a.mp4".to_string())],
+    );
     assert_eq!(write_video_lists(&videos, &mut Vec::new()), (1, 1));
     let text = fs::read_to_string(dir.join("Videos.txt")).unwrap();
     assert!(text.contains("Unit 6\r\nhttps://x/a.mp4\r\n"));
@@ -452,11 +559,17 @@ fn writes_video_lists_once() {
 
 #[test]
 fn maps_cms_type_labels_to_folders() {
-    assert_eq!(ContentType::from("Lecture notes").to_string(), "Lecture Notes");
+    assert_eq!(
+        ContentType::from("Lecture notes").to_string(),
+        "Lecture Notes"
+    );
     assert_eq!(ContentType::from("Exercise").to_string(), "Exercise");
     assert_eq!(ContentType::from("Assignment ").to_string(), "Assignment");
     assert_eq!(ContentType::from("Other").to_string(), "Other");
-    assert_eq!(ContentType::from("quiz solutions").to_string(), "Quiz Solutions");
+    assert_eq!(
+        ContentType::from("quiz solutions").to_string(),
+        "Quiz Solutions"
+    );
 }
 
 #[test]
@@ -465,8 +578,14 @@ fn sanitizes_names_for_windows() {
     assert_eq!(s("Lecture 1: Intro/Basics?"), "Lecture 1 - Intro-Basics");
     assert_eq!(s("Lecture 1 : SDL"), "Lecture 1 - SDL");
     assert_eq!(s("Group-Report-"), "Group-Report");
-    assert_eq!(s("Unregistered Students_update"), "Unregistered Students update");
-    assert_eq!(s("Tutorial 3 _ Concurency Model_JavaScript"), "Tutorial 3 Concurency Model JavaScript");
+    assert_eq!(
+        s("Unregistered Students_update"),
+        "Unregistered Students update"
+    );
+    assert_eq!(
+        s("Tutorial 3 _ Concurency Model_JavaScript"),
+        "Tutorial 3 Concurency Model JavaScript"
+    );
     assert_eq!(s("composites"), "Composites");
     assert_eq!(s("iPhone app notes"), "iPhone app notes");
     assert_eq!(s("eBook"), "eBook");
@@ -483,13 +602,19 @@ fn sanitizes_names_for_windows() {
     // Start and end are kept, whole words only.
     assert!(cut.chars().count() <= 150, "{cut}");
     let (head, tail) = cut.split_once(" … ").expect("middle cut");
-    assert!(too_long.starts_with(head) && too_long.ends_with(tail), "{cut}");
+    assert!(
+        too_long.starts_with(head) && too_long.ends_with(tail),
+        "{cut}"
+    );
     assert!(tail.ends_with("Course Outline"));
     let next = too_long[head.len()..].chars().next().unwrap();
     assert!(!next.is_alphanumeric(), "cut mid-word: {cut}");
     // Names differing only at the end stay different.
     let part = |n: u8| s(&format!("{long} Part {n}"));
-    assert_ne!(sanitize_component(&format!("{long} Part 1"), 60), sanitize_component(&format!("{long} Part 2"), 60));
+    assert_ne!(
+        sanitize_component(&format!("{long} Part 1"), 60),
+        sanitize_component(&format!("{long} Part 2"), 60)
+    );
     assert!(part(1).ends_with("Part 1"));
     // Windows counts emoji twice: the limit is in UTF-16 units.
     let emoji = "😀".repeat(80);
@@ -504,7 +629,10 @@ fn sanitizes_names_for_windows() {
     // Multi-byte text is cut by characters, at a word boundary.
     let arabic = "محاضرة ".repeat(30);
     let cut = sanitize_component(&arabic, 40);
-    assert!(cut.encode_utf16().count() <= 40 && cut.ends_with("محاضرة"), "{cut}");
+    assert!(
+        cut.encode_utf16().count() <= 40 && cut.ends_with("محاضرة"),
+        "{cut}"
+    );
     assert_eq!(s("  trailing dots...  "), "Trailing dots");
     assert_eq!(s("CON"), "_CON");
     assert_eq!(s("com0.txt"), "_com0.txt");
@@ -516,29 +644,58 @@ fn sanitizes_names_for_windows() {
 fn keeps_paths_short_enough_for_windows() {
     let mut c = course("Winter 2026");
     c.title = "A Very Long Course Title That Goes On And On About Many Different Things".into();
-    let base = PathBuf::from("C:/Users/Someone With A Long Name/OneDrive - University/Study Material");
+    let base =
+        PathBuf::from("C:/Users/Someone With A Long Name/OneDrive - University/Study Material");
     let item = DownloadableItem::new(c, file(&"Long lecture title ".repeat(12), "/Uploads/a.pdf"));
     let path = item.path(&base).unwrap();
     let len = path.to_string_lossy().chars().count();
-    assert!(len + SUFFIX_RESERVE <= MAX_PATH_CHARS, "{len}: {}", path.display());
-    let course_folder = path.parent().unwrap().parent().unwrap().file_name().unwrap();
+    assert!(
+        len + SUFFIX_RESERVE <= MAX_PATH_CHARS,
+        "{len}: {}",
+        path.display()
+    );
+    let course_folder = path
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap();
     assert!(course_folder.to_string_lossy().chars().count() <= MAX_COURSE_CHARS);
 }
 
 #[test]
 fn extracts_extension_from_link() {
-    assert_eq!(link_extension("/Uploads/a/b/Lec1.PDF").as_deref(), Some("pdf"));
-    assert_eq!(link_extension("/Uploads/x.pptx?v=3#top").as_deref(), Some("pptx"));
+    assert_eq!(
+        link_extension("/Uploads/a/b/Lec1.PDF").as_deref(),
+        Some("pdf")
+    );
+    assert_eq!(
+        link_extension("/Uploads/x.pptx?v=3#top").as_deref(),
+        Some("pptx")
+    );
     assert_eq!(link_extension("/a.b/download"), None);
     assert_eq!(link_extension("/file"), None);
 }
 
 #[test]
 fn builds_absolute_urls() {
-    assert_eq!(absolute_url(ORIGIN, "//files.example.org/a.pdf"), "https://files.example.org/a.pdf");
-    assert_eq!(absolute_url(ORIGIN, "HTTPS://cms.giu-uni.de/a.pdf"), "HTTPS://cms.giu-uni.de/a.pdf");
-    assert_eq!(absolute_url(ORIGIN, "/Uploads/a.pdf"), "https://cms.giu-uni.de/Uploads/a.pdf");
-    assert_eq!(absolute_url(ORIGIN, "https://x.y/a.pdf"), "https://x.y/a.pdf");
+    assert_eq!(
+        absolute_url(ORIGIN, "//files.example.org/a.pdf"),
+        "https://files.example.org/a.pdf"
+    );
+    assert_eq!(
+        absolute_url(ORIGIN, "HTTPS://cms.giu-uni.de/a.pdf"),
+        "HTTPS://cms.giu-uni.de/a.pdf"
+    );
+    assert_eq!(
+        absolute_url(ORIGIN, "/Uploads/a.pdf"),
+        "https://cms.giu-uni.de/Uploads/a.pdf"
+    );
+    assert_eq!(
+        absolute_url(ORIGIN, "https://x.y/a.pdf"),
+        "https://x.y/a.pdf"
+    );
     assert_eq!(
         absolute_url("http://127.0.0.1:9/", "dl.aspx?id=1"),
         "http://127.0.0.1:9/apps/student/dl.aspx?id=1"
@@ -558,8 +715,14 @@ fn disambiguates_colliding_paths() {
         PathBuf::from("out/C/x/1. INTRODUCTION (2)")
     );
     assert_eq!(disambiguate(p.clone(), &mut taken), p);
-    assert_eq!(disambiguate(p.clone(), &mut taken), PathBuf::from("out/C/Lecture Slides/Week 1 (2).pdf"));
-    assert_eq!(disambiguate(p, &mut taken), PathBuf::from("out/C/Lecture Slides/Week 1 (3).pdf"));
+    assert_eq!(
+        disambiguate(p.clone(), &mut taken),
+        PathBuf::from("out/C/Lecture Slides/Week 1 (2).pdf")
+    );
+    assert_eq!(
+        disambiguate(p, &mut taken),
+        PathBuf::from("out/C/Lecture Slides/Week 1 (3).pdf")
+    );
 }
 
 #[test]
@@ -601,13 +764,18 @@ fn sorts_into_course_and_type_folders() {
         targets,
         vec![
             course_dir.join("Lectures").join("Lecture 1 - Intro.pdf"),
-            course_dir.join("Lectures").join("Lecture 1 - Intro (2).pdf"),
+            course_dir
+                .join("Lectures")
+                .join("Lecture 1 - Intro (2).pdf"),
         ]
     );
     // The video is listed, not queued.
     assert_eq!(
         plan.videos.get(&base.join(&course_dir)).unwrap(),
-        &vec![("Recording".to_string(), "https://cms.giu-uni.de/v.mp4".to_string())]
+        &vec![(
+            "Recording".to_string(),
+            "https://cms.giu-uni.de/v.mp4".to_string()
+        )]
     );
     let _ = fs::remove_dir_all(&base);
 }
@@ -616,7 +784,10 @@ fn sorts_into_course_and_type_folders() {
 fn only_one_run_per_folder() {
     let base = test_dir("lock");
     let first = lock_save_folder(&base).unwrap();
-    assert!(matches!(lock_save_folder(&base), Err(error::Error::Locked(_))));
+    assert!(matches!(
+        lock_save_folder(&base),
+        Err(error::Error::Locked(_))
+    ));
     drop(first);
     assert!(lock_save_folder(&base).is_ok());
     let _ = fs::remove_dir_all(&base);
@@ -632,7 +803,10 @@ fn mock_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
 /// refused) accepts the login.
 fn mock_server_with(login_ok: bool) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::io::{Read, Write};
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -657,11 +831,14 @@ fn mock_server_with(login_ok: bool) -> (String, std::sync::Arc<std::sync::atomic
                 let mut extra = String::new();
                 let mut length = true;
                 let (status, body): (&str, Vec<u8>) = match path.as_str() {
-                    "/apps/student/HomePageStn.aspx" if login_ok => ("200 OK", b"<html></html>".to_vec()),
+                    "/apps/student/HomePageStn.aspx" if login_ok => {
+                        ("200 OK", b"<html></html>".to_vec())
+                    }
                     "/apps/student/HomePageStn.aspx" => ("401 Unauthorized", b"no".to_vec()),
                     "/dl.aspx?id=10" => {
                         extra = "Content-Disposition: attachment; filename=\"Sheet.pdf\"
-".into();
+"
+                        .into();
                         ("200 OK", b"%PDF-1.4 sheet".to_vec())
                     }
                     "/dl.aspx?id=9" => {
@@ -673,7 +850,8 @@ fn mock_server_with(login_ok: bool) -> (String, std::sync::Arc<std::sync::atomic
                         ("200 OK", b"parent(a, b).".to_vec())
                     }
                     "/ext/get" => {
-                        extra = "Content-Disposition: attachment; filename=\"slides.scr\"\r\n".into();
+                        extra =
+                            "Content-Disposition: attachment; filename=\"slides.scr\"\r\n".into();
                         ("200 OK", b"MZ not a slide".to_vec())
                     }
                     "/Uploads/cut.pdf" => {
@@ -685,7 +863,8 @@ fn mock_server_with(login_ok: bool) -> (String, std::sync::Arc<std::sync::atomic
                         ("200 OK", b"%PDF-1.4 complete\n%%EOF\n".to_vec())
                     }
                     "/dl.aspx?id=7" => {
-                        extra = "Content-Disposition: attachment; filename=\"Week 3.pdf\"\r\n".into();
+                        extra =
+                            "Content-Disposition: attachment; filename=\"Week 3.pdf\"\r\n".into();
                         ("200 OK", b"%PDF-1.4 script".to_vec())
                     }
                     "/dl.aspx?id=8" => {
@@ -698,7 +877,9 @@ fn mock_server_with(login_ok: bool) -> (String, std::sync::Arc<std::sync::atomic
                         extra = "Content-Type: text/html\r\n".into();
                         ("200 OK", b"<!DOCTYPE html><html></html>".to_vec())
                     }
-                    "/Uploads/ok.pdf" | "/Uploads/copy.pdf" => ("200 OK", b"%PDF-1.4 same".to_vec()),
+                    "/Uploads/ok.pdf" | "/Uploads/copy.pdf" => {
+                        ("200 OK", b"%PDF-1.4 same".to_vec())
+                    }
                     "/Uploads/other.pdf" => ("200 OK", b"%PDF-1.4 other".to_vec()),
                     "/Uploads/flaky.pdf" => {
                         if hits.fetch_add(1, Ordering::SeqCst) == 0 {
@@ -715,7 +896,11 @@ fn mock_server_with(login_ok: bool) -> (String, std::sync::Arc<std::sync::atomic
                     p if p.starts_with("/Uploads/denied") => ("401 Unauthorized", b"no".to_vec()),
                     _ => ("404 Not Found", b"nope".to_vec()),
                 };
-                let length = if length { format!("Content-Length: {}\r\n", body.len()) } else { String::new() };
+                let length = if length {
+                    format!("Content-Length: {}\r\n", body.len())
+                } else {
+                    String::new()
+                };
                 let head = format!("HTTP/1.1 {status}\r\n{length}{extra}Connection: close\r\n\r\n");
                 let _ = stream.write_all(head.as_bytes());
                 let _ = stream.write_all(&body);
@@ -758,27 +943,54 @@ fn download_loop_end_to_end() {
     // Each download is recorded with its link and course (not merely recognised by
     // name next time).
     let state = fs::read_to_string(base.join(links::STATE_FILE)).unwrap();
-    assert!(state.contains("Lectures/Lecture 1.pdf\t/uploads/ok.pdf\tc3021s70"), "{state}");
+    assert!(
+        state.contains("Lectures/Lecture 1.pdf\t/uploads/ok.pdf\tc3021s70"),
+        "{state}"
+    );
     assert_eq!(s.duplicates, 1, "{s:?}"); // 2 is identical to 1
     assert_eq!(s.retries, 1, "{s:?}");
     assert_eq!(flaky_hits.load(std::sync::atomic::Ordering::SeqCst), 2);
     // Only the login page is a failure worth retrying; a removed file and an
     // oversized one are reported as not available.
     assert_eq!(s.failed.len(), 1, "{s:?}");
-    assert!(s.failed.iter().any(|(f, r)| f.ends_with("Lecture 6") && r.contains("web page")));
+    assert!(
+        s.failed
+            .iter()
+            .any(|(f, r)| f.ends_with("Lecture 6") && r.contains("web page"))
+    );
     assert_eq!(s.unavailable.len(), 2, "{s:?}");
-    assert!(s.unavailable.iter().any(|(f, r)| f.ends_with("Lecture 5") && r.contains("404")));
-    assert!(s.unavailable.iter().any(|(f, r)| f.ends_with("Lecture 7") && r.contains("limit")));
-    assert_eq!(fs::read(lectures.join("Lecture 1.pdf")).unwrap(), b"%PDF-1.4 same");
+    assert!(
+        s.unavailable
+            .iter()
+            .any(|(f, r)| f.ends_with("Lecture 5") && r.contains("404"))
+    );
+    assert!(
+        s.unavailable
+            .iter()
+            .any(|(f, r)| f.ends_with("Lecture 7") && r.contains("limit"))
+    );
+    assert_eq!(
+        fs::read(lectures.join("Lecture 1.pdf")).unwrap(),
+        b"%PDF-1.4 same"
+    );
     assert!(!lectures.join("Lecture 2.pdf").exists());
-    assert_eq!(fs::read(lectures.join("Lecture 4.pdf")).unwrap(), b"%PDF-1.4 flaky");
+    assert_eq!(
+        fs::read(lectures.join("Lecture 4.pdf")).unwrap(),
+        b"%PDF-1.4 flaky"
+    );
     for bad in ["Lecture 5.pdf", "Lecture 6.pdf", "Lecture 7.pdf"] {
-        assert!(!lectures.join(bad).exists() && !lectures.join(format!("{bad}{PART_SUFFIX}")).exists());
+        assert!(
+            !lectures.join(bad).exists() && !lectures.join(format!("{bad}{PART_SUFFIX}")).exists()
+        );
     }
 
     // Second run: everything that worked is up to date; only the failures are tried.
     let s = download_from(&content, options, &creds, &origin).unwrap();
-    assert_eq!((s.downloaded, s.duplicates, s.up_to_date), (0, 0, 4), "{s:?}");
+    assert_eq!(
+        (s.downloaded, s.duplicates, s.up_to_date),
+        (0, 0, 4),
+        "{s:?}"
+    );
     assert_eq!((s.failed.len(), s.unavailable.len()), (1, 2));
     let _ = fs::remove_dir_all(&base);
 }
@@ -788,7 +1000,9 @@ fn stale_parts_are_removed_and_repeated_401s_mean_the_login_stopped_working() {
     let (origin, _) = mock_server();
     let base = test_dir("e2e401");
     // Left behind by a run that was killed.
-    let stale = base.join(SE).join(format!("Lectures/Lecture 9.pdf{PART_SUFFIX}"));
+    let stale = base
+        .join(SE)
+        .join(format!("Lectures/Lecture 9.pdf{PART_SUFFIX}"));
     fs::create_dir_all(stale.parent().unwrap()).unwrap();
     fs::write(&stale, b"half").unwrap();
     // Another program's unfinished download (a browser's) is not ours to delete.
@@ -798,19 +1012,31 @@ fn stale_parts_are_removed_and_repeated_401s_mean_the_login_stopped_working() {
     let mut content = CourseContent::new();
     content.insert(
         course("Winter 2026"),
-        (1..=4).map(|i| file(&format!("Lecture {i}"), &format!("/Uploads/denied{i}.pdf"))).collect(),
+        (1..=4)
+            .map(|i| file(&format!("Lecture {i}"), &format!("/Uploads/denied{i}.pdf")))
+            .collect(),
     );
     let options = DownloadOptions {
         max_concurrency: Some(1),
         max_file_size: Some(100_000),
         save_path: base.clone(),
     };
-    let creds = Credentials { username: "test".into(), password: "test-password".into() };
+    let creds = Credentials {
+        username: "test".into(),
+        password: "test-password".into(),
+    };
     let s = download_from(&content, options, &creds, &origin).unwrap();
     assert!(!stale.exists(), "stale unfinished download must be removed");
-    assert!(foreign.exists(), "other programs' .part files are left alone");
+    assert!(
+        foreign.exists(),
+        "other programs' .part files are left alone"
+    );
     assert!(s.login_rejected, "{s:?}");
-    assert_eq!(s.failed.len(), 4, "every item is reported, none silently dropped: {s:?}");
+    assert_eq!(
+        s.failed.len(),
+        4,
+        "every item is reported, none silently dropped: {s:?}"
+    );
     assert_eq!(s.downloaded, 0);
     let _ = fs::remove_dir_all(&base);
 }
@@ -833,7 +1059,11 @@ fn an_update_saved_before_a_crash_is_adopted_not_downloaded_again() {
     let mut content = CourseContent::new();
     content.insert(course("Winter 2026"), vec![file("Lecture 5", new_link)]);
     let (plan, links) = plan_for(&base, &content);
-    assert!(plan.queue.is_empty(), "{:?}", plan.queue.iter().map(|i| &i.target).collect::<Vec<_>>());
+    assert!(
+        plan.queue.is_empty(),
+        "{:?}",
+        plan.queue.iter().map(|i| &i.target).collect::<Vec<_>>()
+    );
     assert_eq!(links.get(&updated), Some(lid(new_link).as_str()));
     let _ = fs::remove_dir_all(&base);
 }
@@ -874,7 +1104,10 @@ fn a_move_never_overwrites_a_file_already_at_the_destination() {
     let theirs = base.join(SE).join("Lectures/Lecture 5.pdf");
     fs::create_dir_all(theirs.parent().unwrap()).unwrap();
     fs::write(&theirs, b"my notes").unwrap();
-    links.set(&base.join(SE).join("Lectures/Lecture 5 (2).pdf"), "/uploads/skipped.pdf");
+    links.set(
+        &base.join(SE).join("Lectures/Lecture 5 (2).pdf"),
+        "/uploads/skipped.pdf",
+    );
     links.save().unwrap();
 
     let mut content = CourseContent::new();
@@ -917,23 +1150,69 @@ fn server_answers_that_are_not_a_complete_file() {
         file("Video", "https://www.youtube.com/watch?v=abc"),
     ];
     // Four refusals in a row from another site must not look like a broken login.
-    items.extend((1..=4).map(|i| file(&format!("Ext {i}"), &format!("{elsewhere}/Uploads/denied{i}.pdf"))));
+    items.extend((1..=4).map(|i| {
+        file(
+            &format!("Ext {i}"),
+            &format!("{elsewhere}/Uploads/denied{i}.pdf"),
+        )
+    }));
     content.insert(course("Winter 2026"), items);
-    let options = DownloadOptions { max_concurrency: Some(1), max_file_size: None, save_path: base.clone() };
-    let creds = Credentials { username: "test".into(), password: "test-password".into() };
+    let options = DownloadOptions {
+        max_concurrency: Some(1),
+        max_file_size: None,
+        save_path: base.clone(),
+    };
+    let creds = Credentials {
+        username: "test".into(),
+        password: "test-password".into(),
+    };
     let s = download_from(&content, options.clone(), &creds, &origin).unwrap();
     let lectures = base.join(SE).join("Lectures");
 
     // Named after the file the script sent, not "Week 3.aspx".
-    assert_eq!(fs::read(lectures.join("Week 3.pdf")).unwrap(), b"%PDF-1.4 script", "{s:?}");
-    assert!(s.failed.iter().any(|(f, r)| f.ends_with("Expired") && r.contains("web page")), "{s:?}");
-    assert!(s.failed.iter().any(|(f, r)| f.ends_with("Partial") && r.contains("206")), "{s:?}");
-    assert!(s.unavailable.iter().any(|(f, r)| f.ends_with("Empty") && r.contains("empty")), "{s:?}");
+    assert_eq!(
+        fs::read(lectures.join("Week 3.pdf")).unwrap(),
+        b"%PDF-1.4 script",
+        "{s:?}"
+    );
+    assert!(
+        s.failed
+            .iter()
+            .any(|(f, r)| f.ends_with("Expired") && r.contains("web page")),
+        "{s:?}"
+    );
+    assert!(
+        s.failed
+            .iter()
+            .any(|(f, r)| f.ends_with("Partial") && r.contains("206")),
+        "{s:?}"
+    );
+    assert!(
+        s.unavailable
+            .iter()
+            .any(|(f, r)| f.ends_with("Empty") && r.contains("empty")),
+        "{s:?}"
+    );
     assert!(!lectures.join("Empty.pdf").exists());
-    assert!(s.unavailable.iter().any(|(f, r)| f.ends_with("Shared folder") && r.contains("browser")), "{s:?}");
-    assert_eq!(s.videos_listed, 1, "video site links are listed, not downloaded");
-    assert!(!s.login_rejected, "401s from another site say nothing about the CMS login");
-    assert_eq!(s.failed.iter().filter(|(f, _)| f.contains("Ext ")).count(), 4, "{s:?}");
+    assert!(
+        s.unavailable
+            .iter()
+            .any(|(f, r)| f.ends_with("Shared folder") && r.contains("browser")),
+        "{s:?}"
+    );
+    assert_eq!(
+        s.videos_listed, 1,
+        "video site links are listed, not downloaded"
+    );
+    assert!(
+        !s.login_rejected,
+        "401s from another site say nothing about the CMS login"
+    );
+    assert_eq!(
+        s.failed.iter().filter(|(f, _)| f.contains("Ext ")).count(),
+        4,
+        "{s:?}"
+    );
 
     // Next run: the script download is up to date under its new name.
     let s = download_from(&content, options, &creds, &origin).unwrap();
@@ -949,12 +1228,26 @@ fn the_401_limit_counts_only_refusals_in_a_row() {
     let mut content = CourseContent::new();
     content.insert(
         course("Winter 2026"),
-        names.iter().enumerate().map(|(i, n)| file(&format!("Lecture {i}"), &format!("/Uploads/{n}.pdf"))).collect(),
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| file(&format!("Lecture {i}"), &format!("/Uploads/{n}.pdf")))
+            .collect(),
     );
-    let options = DownloadOptions { max_concurrency: Some(1), max_file_size: None, save_path: base.clone() };
-    let creds = Credentials { username: "test".into(), password: "test-password".into() };
+    let options = DownloadOptions {
+        max_concurrency: Some(1),
+        max_file_size: None,
+        save_path: base.clone(),
+    };
+    let creds = Credentials {
+        username: "test".into(),
+        password: "test-password".into(),
+    };
     let s = download_from(&content, options, &creds, &origin).unwrap();
-    assert!(!s.login_rejected, "a success in between resets the count: {s:?}");
+    assert!(
+        !s.login_rejected,
+        "a success in between resets the count: {s:?}"
+    );
     assert_eq!(s.downloaded, 1);
     assert_eq!(s.failed.len(), 4);
     let _ = fs::remove_dir_all(&base);
@@ -966,15 +1259,23 @@ fn the_401_limit_counts_only_refusals_in_a_row() {
 #[test]
 #[ignore]
 fn dry_run_against_saved_pages() {
-    let (Ok(dump), Ok(save)) = (std::env::var("CMSDL_DRYRUN_DUMP"), std::env::var("CMSDL_DRYRUN_SAVE")) else {
+    let (Ok(dump), Ok(save)) = (
+        std::env::var("CMSDL_DRYRUN_DUMP"),
+        std::env::var("CMSDL_DRYRUN_SAVE"),
+    ) else {
         return;
     };
     let (dump, save) = (PathBuf::from(dump), PathBuf::from(save));
-    let page = |name: &str| scraper::Html::parse_document(&fs::read_to_string(dump.join(name)).unwrap());
-    let courses = crate::parser::parse_courses(&page("apps_student_HomePageStn_aspx.html")).unwrap();
+    let page =
+        |name: &str| scraper::Html::parse_document(&fs::read_to_string(dump.join(name)).unwrap());
+    let courses =
+        crate::parser::parse_courses(&page("apps_student_HomePageStn_aspx.html")).unwrap();
     let mut content = CourseContent::new();
     for c in courses {
-        let name = format!("apps_student_CourseViewStn_aspx_id_{}_sid_{}.html", c.course_id, c.season_id);
+        let name = format!(
+            "apps_student_CourseViewStn_aspx_id_{}_sid_{}.html",
+            c.course_id, c.season_id
+        );
         if dump.join(&name).exists() {
             content.insert(c, crate::parser::parse_content(&page(&name)).unwrap().items);
         }
@@ -999,27 +1300,46 @@ fn dry_run_against_saved_pages() {
         println!("MOVE {}  ->  {}", rel(from), rel(to));
     }
     for item in &plan.queue {
-        println!("QUEUE {} (update: {})", rel(item.target.as_ref().unwrap()), item.is_update);
+        println!(
+            "QUEUE {} (update: {})",
+            rel(item.target.as_ref().unwrap()),
+            item.is_update
+        );
     }
     let mut summary = Summary::default();
     execute_moves(&plan.moves, &save, &mut links, &mut dedup, &mut summary);
     links.retain(|p| p.exists() || dedup.is_skipped(p));
     links.save().unwrap();
     write_descriptions(&plan.descriptions, &mut links, &mut summary);
-    println!("moved {}, texts written {}, warnings {:?}", summary.moved, summary.descriptions, summary.warnings);
+    println!(
+        "moved {}, texts written {}, warnings {:?}",
+        summary.moved, summary.descriptions, summary.warnings
+    );
 
     // A second plan must be a no-op.
     let adopt = !links.existed;
     let plan = plan_downloads(&content, &save, ORIGIN, &dedup, &mut links, adopt);
-    println!("second plan: moves {}, queued {}, up to date {}", plan.moves.len(), plan.queue.len(), plan.up_to_date);
+    println!(
+        "second plan: moves {}, queued {}, up to date {}",
+        plan.moves.len(),
+        plan.queue.len(),
+        plan.up_to_date
+    );
 }
 
 fn creds() -> Credentials {
-    Credentials { username: "test".into(), password: "test-password".into() }
+    Credentials {
+        username: "test".into(),
+        password: "test-password".into(),
+    }
 }
 
 fn options_for(base: &Path) -> DownloadOptions {
-    DownloadOptions { max_concurrency: Some(1), max_file_size: None, save_path: base.to_path_buf() }
+    DownloadOptions {
+        max_concurrency: Some(1),
+        max_file_size: None,
+        save_path: base.to_path_buf(),
+    }
 }
 
 fn note(title: &str, id: u64, text: &str) -> Content {
@@ -1039,12 +1359,18 @@ fn locked_files_in_a_row_are_not_a_broken_login_when_the_cms_still_accepts_it() 
     let mut content = CourseContent::new();
     content.insert(
         course("Winter 2026"),
-        (1..=4).map(|i| file(&format!("Solution {i}"), &format!("/Uploads/denied{i}.pdf"))).chain([file("Lecture", "/Uploads/ok.pdf")]).collect(),
+        (1..=4)
+            .map(|i| file(&format!("Solution {i}"), &format!("/Uploads/denied{i}.pdf")))
+            .chain([file("Lecture", "/Uploads/ok.pdf")])
+            .collect(),
     );
     let s = download_from(&content, options_for(&base), &creds(), &origin).unwrap();
     assert!(!s.login_rejected, "{s:?}");
     assert_eq!(s.failed.len(), 4);
-    assert_eq!(s.downloaded, 1, "files after the locked ones are still downloaded: {s:?}");
+    assert_eq!(
+        s.downloaded, 1,
+        "files after the locked ones are still downloaded: {s:?}"
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -1077,10 +1403,22 @@ fn files_are_named_after_what_the_server_sent() {
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    for want in ["Handout.pdf", "Notes.pdf", "family.pl", "Slides", "Reading.pdf", "Reading (2).pdf"] {
+    for want in [
+        "Handout.pdf",
+        "Notes.pdf",
+        "family.pl",
+        "Slides",
+        "Reading.pdf",
+        "Reading (2).pdf",
+    ] {
         assert!(names.contains(want), "{want} missing from {names:?}");
     }
-    assert!(!names.iter().any(|n| n.ends_with(".aspx") || n.ends_with(".scr") || n.ends_with(".txt")), "{names:?}");
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.ends_with(".aspx") || n.ends_with(".scr") || n.ends_with(".txt")),
+        "{names:?}"
+    );
     // Next run: nothing to do.
     let s = download_from(&content, options_for(&base), &creds(), &origin).unwrap();
     assert_eq!((s.downloaded, s.failed.len()), (0, 0), "{s:?}");
@@ -1092,10 +1430,21 @@ fn a_download_cut_off_without_a_length_is_not_kept() {
     let (origin, _) = mock_server();
     let base = test_dir("e2e-cut");
     let mut content = CourseContent::new();
-    content.insert(course("Winter 2026"), vec![file("Cut", "/Uploads/cut.pdf"), file("Whole", "/Uploads/whole.pdf")]);
+    content.insert(
+        course("Winter 2026"),
+        vec![
+            file("Cut", "/Uploads/cut.pdf"),
+            file("Whole", "/Uploads/whole.pdf"),
+        ],
+    );
     let s = download_from(&content, options_for(&base), &creds(), &origin).unwrap();
     let lectures = base.join(SE).join("Lectures");
-    assert!(s.failed.iter().any(|(f, r)| f.ends_with("Cut") && r.contains("cut off")), "{s:?}");
+    assert!(
+        s.failed
+            .iter()
+            .any(|(f, r)| f.ends_with("Cut") && r.contains("cut off")),
+        "{s:?}"
+    );
     assert!(!lectures.join("Cut.pdf").exists());
     assert!(lectures.join("Whole.pdf").exists(), "{s:?}");
     let _ = fs::remove_dir_all(&base);
@@ -1109,12 +1458,18 @@ fn a_file_of_yours_at_a_new_name_is_not_taken_for_the_cms_file() {
     // A classmate's copy, put there by you.
     fs::write(dir.join("Lecture 3.pdf"), b"classmate").unwrap();
     let mut content = CourseContent::new();
-    content.insert(course("Winter 2026"), vec![file("Lecture 3", "/Uploads/l3.pdf")]);
+    content.insert(
+        course("Winter 2026"),
+        vec![file("Lecture 3", "/Uploads/l3.pdf")],
+    );
     let dedup = dedup::Dedup::load(&base).unwrap();
     let mut links = links::Links::load(&base).unwrap();
     let plan = plan_downloads(&content, &base, ORIGIN, &dedup, &mut links, false);
     assert_eq!(plan.queue.len(), 1);
-    assert_eq!(plan.queue[0].target.as_deref(), Some(dir.join("Lecture 3 (2).pdf").as_path()));
+    assert_eq!(
+        plan.queue[0].target.as_deref(),
+        Some(dir.join("Lecture 3 (2).pdf").as_path())
+    );
     // After an interrupted run, the same file is taken to be the download.
     let mut links = links::Links::load(&base).unwrap();
     let plan = plan_downloads(&content, &base, ORIGIN, &dedup, &mut links, true);
@@ -1128,7 +1483,10 @@ fn notes_with_the_same_title_keep_their_own_files() {
     let mut content = CourseContent::new();
     content.insert(
         course("Winter 2026"),
-        vec![note("Announcement", 1, "Quiz on Monday"), note("Announcement", 2, "Lab moved")],
+        vec![
+            note("Announcement", 1, "Quiz on Monday"),
+            note("Announcement", 2, "Lab moved"),
+        ],
     );
     let descriptions = base.join(SE).join(sorting::DESCRIPTIONS);
     for run in 0..3 {
@@ -1137,8 +1495,14 @@ fn notes_with_the_same_title_keep_their_own_files() {
         let mut summary = Summary::default();
         write_descriptions(&plan.descriptions, &mut links, &mut summary);
         links.save().unwrap();
-        assert_eq!(fs::read_to_string(descriptions.join("Announcement.txt")).unwrap(), "Quiz on Monday");
-        assert_eq!(fs::read_to_string(descriptions.join("Announcement (2).txt")).unwrap(), "Lab moved");
+        assert_eq!(
+            fs::read_to_string(descriptions.join("Announcement.txt")).unwrap(),
+            "Quiz on Monday"
+        );
+        assert_eq!(
+            fs::read_to_string(descriptions.join("Announcement (2).txt")).unwrap(),
+            "Lab moved"
+        );
         if run > 0 {
             assert_eq!(summary.descriptions, 0, "nothing rewritten on run {run}");
         }
@@ -1150,7 +1514,10 @@ fn notes_with_the_same_title_keep_their_own_files() {
 fn a_note_you_edited_is_left_alone() {
     let base = test_dir("note-edited");
     let mut content = CourseContent::new();
-    content.insert(course("Winter 2026"), vec![note("Outline", 1, "Week 1: intro")]);
+    content.insert(
+        course("Winter 2026"),
+        vec![note("Outline", 1, "Week 1: intro")],
+    );
     let run = |content: &CourseContent| {
         let mut links = links::Links::load(&base).unwrap();
         let plan = plan_for(&base, content).0;
@@ -1158,12 +1525,21 @@ fn a_note_you_edited_is_left_alone() {
         links.save().unwrap();
     };
     run(&content);
-    let path = base.join(SE).join(sorting::DESCRIPTIONS).join("Outline.txt");
+    let path = base
+        .join(SE)
+        .join(sorting::DESCRIPTIONS)
+        .join("Outline.txt");
     fs::write(&path, "Week 1: intro\nmy own notes").unwrap();
     // The CMS text changes too.
-    content.insert(course("Winter 2026"), vec![note("Outline", 1, "Week 1: introduction")]);
+    content.insert(
+        course("Winter 2026"),
+        vec![note("Outline", 1, "Week 1: introduction")],
+    );
     run(&content);
-    assert_eq!(fs::read_to_string(&path).unwrap(), "Week 1: intro\nmy own notes");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "Week 1: intro\nmy own notes"
+    );
     let cms = path.with_file_name("Outline (CMS).txt");
     assert_eq!(fs::read_to_string(&cms).unwrap(), "Week 1: introduction");
     let _ = fs::remove_dir_all(&base);
@@ -1176,14 +1552,20 @@ fn a_renamed_course_takes_its_notes_and_leaves_no_old_folder() {
     let mut content = CourseContent::new();
     let mut lecture = file("Lecture 1", "/Uploads/l1.pdf");
     lecture.content_id = Some(10);
-    content.insert(old.clone(), vec![lecture.clone(), note("Outline", 1, "text")]);
+    content.insert(
+        old.clone(),
+        vec![lecture.clone(), note("Outline", 1, "text")],
+    );
     let (plan, _) = plan_for(&base, &content);
     fake_download_tagged(&base, &plan);
     let mut links = links::Links::load(&base).unwrap();
     write_descriptions(&plan.descriptions, &mut links, &mut Summary::default());
     links.save().unwrap();
     let mut videos = BTreeMap::new();
-    videos.insert(course_dir(&base, &old), vec![("Rec".to_string(), "https://x/v.mp4".to_string())]);
+    videos.insert(
+        course_dir(&base, &old),
+        vec![("Rec".to_string(), "https://x/v.mp4".to_string())],
+    );
     write_video_lists(&videos, &mut Vec::new());
 
     // The semester is renamed on the CMS.
@@ -1199,7 +1581,12 @@ fn a_renamed_course_takes_its_notes_and_leaves_no_old_folder() {
     clean_old_course_dirs(&plan.moves, &base, &plan.course_dirs);
     write_descriptions(&plan.descriptions, &mut links, &mut summary);
     let new_dir = course_dir(&base, &renamed);
-    assert!(new_dir.join(sorting::DESCRIPTIONS).join("Outline.txt").exists());
+    assert!(
+        new_dir
+            .join(sorting::DESCRIPTIONS)
+            .join("Outline.txt")
+            .exists()
+    );
     assert!(new_dir.join("Lectures").join("Lecture 1.pdf").exists());
     assert!(!course_dir(&base, &old).exists(), "old folder left behind");
     let _ = fs::remove_dir_all(&base);
@@ -1207,15 +1594,33 @@ fn a_renamed_course_takes_its_notes_and_leaves_no_old_folder() {
 
 #[test]
 fn content_disposition_names() {
-    assert_eq!(disposition_filename(r#"attachment; filename="a;b.pdf""#).as_deref(), Some("a;b.pdf"));
     assert_eq!(
-        disposition_filename(r#"attachment; filename="fallback.pdf"; filename*=UTF-8''L%C3%A9cture%205.pptx"#).as_deref(),
+        disposition_filename(r#"attachment; filename="a;b.pdf""#).as_deref(),
+        Some("a;b.pdf")
+    );
+    assert_eq!(
+        disposition_filename(
+            r#"attachment; filename="fallback.pdf"; filename*=UTF-8''L%C3%A9cture%205.pptx"#
+        )
+        .as_deref(),
         Some("Lécture 5.pptx")
     );
-    assert_eq!(disposition_filename("inline; filename=plain.docx").as_deref(), Some("plain.docx"));
-    assert_eq!(disposition_extension(Some(r#"attachment; filename="x.exe""#)), None);
-    assert_eq!(disposition_extension(Some(r#"attachment; filename="Lecture.pdf.lnk""#)), None);
-    assert_eq!(disposition_extension(Some(r#"attachment; filename="family.pl""#)).as_deref(), Some("pl"));
+    assert_eq!(
+        disposition_filename("inline; filename=plain.docx").as_deref(),
+        Some("plain.docx")
+    );
+    assert_eq!(
+        disposition_extension(Some(r#"attachment; filename="x.exe""#)),
+        None
+    );
+    assert_eq!(
+        disposition_extension(Some(r#"attachment; filename="Lecture.pdf.lnk""#)),
+        None
+    );
+    assert_eq!(
+        disposition_extension(Some(r#"attachment; filename="family.pl""#)).as_deref(),
+        Some("pl")
+    );
 }
 
 #[test]
@@ -1223,17 +1628,32 @@ fn retry_after_in_seconds_or_as_a_date() {
     let now = std::time::UNIX_EPOCH + Duration::from_secs(1_793_000_000);
     assert_eq!(parse_retry_after("120", now), Some(120));
     // 1_793_000_030 seconds after 1970.
-    assert_eq!(parse_retry_after("Mon, 26 Oct 2026 07:33:50 GMT", now), Some(30));
-    assert_eq!(parse_retry_after("Mon, 26 Oct 2020 07:33:50 GMT", now), Some(0));
+    assert_eq!(
+        parse_retry_after("Mon, 26 Oct 2026 07:33:50 GMT", now),
+        Some(30)
+    );
+    assert_eq!(
+        parse_retry_after("Mon, 26 Oct 2020 07:33:50 GMT", now),
+        Some(0)
+    );
     assert_eq!(parse_retry_after("soon", now), None);
 }
 
 #[test]
 fn links_are_made_absolute_against_the_cms_site() {
-    assert_eq!(absolute_url("https://cms.giu-uni.de/base", "/Uploads/a.pdf"), "https://cms.giu-uni.de/Uploads/a.pdf");
+    assert_eq!(
+        absolute_url("https://cms.giu-uni.de/base", "/Uploads/a.pdf"),
+        "https://cms.giu-uni.de/Uploads/a.pdf"
+    );
     // A plain-http link to the CMS is fetched over https; other sites keep theirs.
-    assert_eq!(absolute_url(ORIGIN, "http://cms.giu-uni.de/Uploads/a.pdf"), "https://cms.giu-uni.de/Uploads/a.pdf");
-    assert_eq!(absolute_url(ORIGIN, "http://example.org/a.pdf"), "http://example.org/a.pdf");
+    assert_eq!(
+        absolute_url(ORIGIN, "http://cms.giu-uni.de/Uploads/a.pdf"),
+        "https://cms.giu-uni.de/Uploads/a.pdf"
+    );
+    assert_eq!(
+        absolute_url(ORIGIN, "http://example.org/a.pdf"),
+        "http://example.org/a.pdf"
+    );
 }
 
 #[test]
@@ -1246,9 +1666,17 @@ fn script_links_and_code_names() {
     let item = |title: &str, link: &str| {
         let mut i = DownloadableItem::new(course("Winter 2026"), file(title, link));
         i.url = absolute_url(ORIGIN, link);
-        i.path(Path::new("out")).unwrap().file_name().unwrap().to_string_lossy().into_owned()
+        i.path(Path::new("out"))
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
     };
-    assert_eq!(item("linked_list", "/Uploads/linked_list.h"), "linked_list.h");
+    assert_eq!(
+        item("linked_list", "/Uploads/linked_list.h"),
+        "linked_list.h"
+    );
     assert_eq!(item("utils", "/Uploads/utils.py"), "utils.py");
     assert_eq!(item("composites", "/Uploads/c.pdf"), "Composites.pdf");
 }

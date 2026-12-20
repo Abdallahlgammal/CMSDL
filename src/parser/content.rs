@@ -4,8 +4,8 @@ use ego_tree::NodeId;
 use scraper::{ElementRef, Node};
 
 use super::{
-    AuthenticatedClient, Content, ContentBuilder, ContentType, Course, GetHtmlExt, Regex,
-    Selector, collapse_ws, error::Error,
+    AuthenticatedClient, Content, ContentBuilder, ContentType, Course, GetHtmlExt, Regex, Selector,
+    collapse_ws, error::Error,
 };
 
 /// The CMS numbers cards "3 - Title". The dash may be a hyphen or an en/em dash; it
@@ -97,7 +97,9 @@ fn card_of<'a>(el: &ElementRef<'a>) -> Option<ElementRef<'a>> {
 /// A nested box without a title of its own belongs to the item around it, and a
 /// nested item keeps its own links.
 fn owner_of(el: &ElementRef<'_>, item_cards: &HashSet<NodeId>) -> Option<NodeId> {
-    el.ancestors().map(|a| a.id()).find(|id| item_cards.contains(id))
+    el.ancestors()
+        .map(|a| a.id())
+        .find(|id| item_cards.contains(id))
 }
 
 /// Parses every content card of a course page.
@@ -279,7 +281,11 @@ fn parse_card(
         .chain(card.select(&s.download_fallback))
         .filter(own)
         .filter_map(|a| a.attr("href"))
-        .chain(card.select(&s.vod_button).filter(own).filter_map(|i| i.attr("data-url")))
+        .chain(
+            card.select(&s.vod_button)
+                .filter(own)
+                .filter_map(|i| i.attr("data-url")),
+        )
         .map(str::trim)
         .filter(|href| is_real_link(href))
     {
@@ -333,13 +339,21 @@ fn weekly_notes(document: &scraper::Html, s: &Selectors) -> Option<Content> {
             }
             let children: Vec<ElementRef<'_>> =
                 block.children().filter_map(ElementRef::wrap).collect();
-            let [label, body] = children.as_slice() else { continue };
+            let [label, body] = children.as_slice() else {
+                continue;
+            };
             if body.value().name() != "p" {
                 continue;
             }
-            let Some(body) = description_text(*body) else { continue };
+            let Some(body) = description_text(*body) else {
+                continue;
+            };
             let label = collapse_ws(&label.text().collect::<String>());
-            notes.push(if label.is_empty() { body } else { format!("{label}:\n{body}") });
+            notes.push(if label.is_empty() {
+                body
+            } else {
+                format!("{label}:\n{body}")
+            });
         }
         if !notes.is_empty() {
             if !text.is_empty() {

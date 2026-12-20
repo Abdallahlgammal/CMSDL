@@ -195,29 +195,51 @@ fn one_card(title_html: &str, link_html: &str) -> String {
 
 #[test]
 fn ignores_links_that_are_not_files() {
-    for href in ["#", "#top", "javascript:void(0)", "JavaScript:download()", "mailto:x@y.z", "data:,x"] {
+    for href in [
+        "#",
+        "#top",
+        "javascript:void(0)",
+        "JavaScript:download()",
+        "mailto:x@y.z",
+        "data:,x",
+    ] {
         let html = one_card(
             "1 - Notes (Lecture Slides)",
-            &format!(r#"<a id="download" href="{href}">D</a><a class="contentbtn" href="/real.pdf">D</a>"#),
+            &format!(
+                r#"<a id="download" href="{href}">D</a><a class="contentbtn" href="/real.pdf">D</a>"#
+            ),
         );
         let page = parse_content(&Html::parse_document(&html)).unwrap();
-        assert_eq!(page.items[0].download_link.as_deref(), Some("/real.pdf"), "{href}");
+        assert_eq!(
+            page.items[0].download_link.as_deref(),
+            Some("/real.pdf"),
+            "{href}"
+        );
     }
 }
 
 #[test]
 fn line_breaks_in_titles_become_spaces() {
-    let html = one_card("3 - Lecture<br>Five (Lecture Slides)", r#"<a id="download" href="/a.pdf">D</a>"#);
+    let html = one_card(
+        "3 - Lecture<br>Five (Lecture Slides)",
+        r#"<a id="download" href="/a.pdf">D</a>"#,
+    );
     let page = parse_content(&Html::parse_document(&html)).unwrap();
     assert_eq!(page.items[0].title, "Lecture Five");
 }
 
 #[test]
 fn only_a_spaced_card_number_is_removed() {
-    let html = one_card("10-15 Minute Talk Guide (Assignment)", r#"<a id="download" href="/a.pdf">D</a>"#);
+    let html = one_card(
+        "10-15 Minute Talk Guide (Assignment)",
+        r#"<a id="download" href="/a.pdf">D</a>"#,
+    );
     let page = parse_content(&Html::parse_document(&html)).unwrap();
     assert_eq!(page.items[0].title, "10-15 Minute Talk Guide");
-    let html = one_card("4 - Sheet 2 (Assignment)", r#"<a id="download" href="/a.pdf">D</a>"#);
+    let html = one_card(
+        "4 - Sheet 2 (Assignment)",
+        r#"<a id="download" href="/a.pdf">D</a>"#,
+    );
     let page = parse_content(&Html::parse_document(&html)).unwrap();
     assert_eq!(page.items[0].title, "Sheet 2");
 }
@@ -256,19 +278,28 @@ fn title_of(inner: &str) -> (String, ContentType) {
     let html = one_card(inner, r#"<a id="download" href="/a.pdf">D</a>"#);
     let page = parse_content(&Html::parse_document(&html)).unwrap();
     assert_eq!(page.items.len(), 1, "{inner}: {page:?}");
-    (page.items[0].title.clone(), page.items[0].content_type.clone())
+    (
+        page.items[0].title.clone(),
+        page.items[0].content_type.clone(),
+    )
 }
 
 #[test]
 fn titles_and_types_from_the_bold_part() {
     // No type: still an item.
-    assert_eq!(title_of("<strong>3 - Lecture 3</strong>"), ("Lecture 3".into(), ContentType::Other));
+    assert_eq!(
+        title_of("<strong>3 - Lecture 3</strong>"),
+        ("Lecture 3".into(), ContentType::Other)
+    );
     // A badge or nested bracket after the type is ignored.
     assert_eq!(
         title_of("<strong>3 - Notes</strong> (Lecture Slides) <span>new</span>"),
         ("Notes".into(), ContentType::LectureSlides)
     );
-    assert_eq!(title_of("<strong>3 - Notes</strong> (Other (old))"), ("Notes".into(), ContentType::Other));
+    assert_eq!(
+        title_of("<strong>3 - Notes</strong> (Other (old))"),
+        ("Notes".into(), ContentType::Other)
+    );
     // A bracket inside the bold title belongs to the title.
     assert_eq!(
         title_of("<strong>3 - Lecture 3 (Part 1)</strong>"),
@@ -284,13 +315,22 @@ fn titles_and_types_from_the_bold_part() {
         ("Lecture 3".into(), ContentType::LectureSlides)
     );
     // Without <strong>, only a known type is split off.
-    assert_eq!(title_of("Lecture 3 (Part 1)"), ("Lecture 3 (Part 1)".into(), ContentType::Other));
-    assert_eq!(title_of("2 - Lecture 3 (Lecture Slides)"), ("Lecture 3".into(), ContentType::LectureSlides));
+    assert_eq!(
+        title_of("Lecture 3 (Part 1)"),
+        ("Lecture 3 (Part 1)".into(), ContentType::Other)
+    );
+    assert_eq!(
+        title_of("2 - Lecture 3 (Lecture Slides)"),
+        ("Lecture 3".into(), ContentType::LectureSlides)
+    );
 }
 
 #[test]
 fn a_card_number_alone_is_not_a_title() {
-    let html = one_card("<strong>3 - </strong>(Lecture Slides)", r#"<a id="download" href="/a.pdf">D</a>"#);
+    let html = one_card(
+        "<strong>3 - </strong>(Lecture Slides)",
+        r#"<a id="download" href="/a.pdf">D</a>"#,
+    );
     let page = parse_content(&Html::parse_document(&html)).unwrap();
     assert!(page.items.is_empty());
     assert_eq!(page.skipped_cards, 1);
@@ -337,7 +377,9 @@ fn unreadable_course_rows_are_an_error_not_an_empty_list() {
 }
 
 fn courses_table(rows: &str) -> String {
-    format!(r#"<table id="ContentPlaceHolderright_ContentPlaceHoldercontent_GridViewcourses">{rows}</table>"#)
+    format!(
+        r#"<table id="ContentPlaceHolderright_ContentPlaceHoldercontent_GridViewcourses">{rows}</table>"#
+    )
 }
 
 #[test]
@@ -354,7 +396,14 @@ fn unknown_course_id_headers_are_an_error_not_a_guess() {
          <tbody><tr><td></td><td>(|A|) Alpha (101)</td><td>6</td><td>101</td><td>70</td></tr></tbody>",
     );
     let courses = parse_courses(&Html::parse_document(&html)).unwrap();
-    assert_eq!((courses[0].course_id, courses[0].season_id, courses[0].title.as_str()), (101, 70, "Alpha"));
+    assert_eq!(
+        (
+            courses[0].course_id,
+            courses[0].season_id,
+            courses[0].title.as_str()
+        ),
+        (101, 70, "Alpha")
+    );
 }
 
 #[test]
@@ -411,9 +460,15 @@ fn nested_items_keep_their_own_links() {
            </div>"#,
     );
     let page = parse_content(&doc).unwrap();
-    let got: Vec<(&str, Option<&str>)> =
-        page.items.iter().map(|c| (c.title.as_str(), c.download_link.as_deref())).collect();
-    assert_eq!(got, [("Outer", Some("/outer.pdf")), ("Inner", Some("/inner.pdf"))]);
+    let got: Vec<(&str, Option<&str>)> = page
+        .items
+        .iter()
+        .map(|c| (c.title.as_str(), c.download_link.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [("Outer", Some("/outer.pdf")), ("Inner", Some("/inner.pdf"))]
+    );
     assert_eq!(page.skipped_cards, 0);
 }
 
@@ -439,9 +494,18 @@ fn a_second_file_in_a_card_is_its_own_item() {
         r#"<a id="download" href="/a.pdf">D</a><a id="download" href="/b.pdf">D</a><input class="vodbutton" data-url="/a.pdf">"#,
     );
     let page = parse_content(&Html::parse_document(&html)).unwrap();
-    let got: Vec<(&str, Option<&str>)> =
-        page.items.iter().map(|c| (c.title.as_str(), c.download_link.as_deref())).collect();
-    assert_eq!(got, [("Sheet", Some("/a.pdf")), ("Sheet (file 2)", Some("/b.pdf"))]);
+    let got: Vec<(&str, Option<&str>)> = page
+        .items
+        .iter()
+        .map(|c| (c.title.as_str(), c.download_link.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Sheet", Some("/a.pdf")),
+            ("Sheet (file 2)", Some("/b.pdf"))
+        ]
+    );
 }
 
 #[test]
@@ -462,8 +526,14 @@ fn a_wrapped_title_is_read_once() {
 #[test]
 fn bold_markup_variants() {
     // An empty or number-only <strong> is not the title.
-    assert_eq!(title_of("<strong></strong>Lecture One (Lecture Slides)"), ("Lecture One".into(), ContentType::LectureSlides));
-    assert_eq!(title_of("<strong>2</strong> - Lecture Two (Lecture Slides)"), ("Lecture Two".into(), ContentType::LectureSlides));
+    assert_eq!(
+        title_of("<strong></strong>Lecture One (Lecture Slides)"),
+        ("Lecture One".into(), ContentType::LectureSlides)
+    );
+    assert_eq!(
+        title_of("<strong>2</strong> - Lecture Two (Lecture Slides)"),
+        ("Lecture Two".into(), ContentType::LectureSlides)
+    );
     // Several bold parts are joined.
     assert_eq!(
         title_of("<strong>3 -</strong> <strong>Lecture Three</strong> (Lecture Slides)"),
@@ -475,14 +545,20 @@ fn bold_markup_variants() {
         ("Notes".into(), ContentType::LectureSlides)
     );
     // A nested bracket is read whole when that names a type.
-    assert_eq!(title_of("<strong>Lab (2)</strong> (Exam (Solution))"), ("Lab (2)".into(), ContentType::ExamSolution));
+    assert_eq!(
+        title_of("<strong>Lab (2)</strong> (Exam (Solution))"),
+        ("Lab (2)".into(), ContentType::ExamSolution)
+    );
 }
 
 #[test]
 fn other_dashes_after_the_card_number() {
     assert_eq!(title_of("3 – Lecture (Lecture Slides)").0, "Lecture");
     assert_eq!(title_of("3 -Lecture (Lecture Slides)").0, "Lecture");
-    assert_eq!(title_of("10-15 Minute Talk (Assignment)").0, "10-15 Minute Talk");
+    assert_eq!(
+        title_of("10-15 Minute Talk (Assignment)").0,
+        "10-15 Minute Talk"
+    );
 }
 
 #[test]
@@ -492,7 +568,10 @@ fn arabic_direction_marks_are_removed() {
         ("محاضرة".into(), ContentType::LectureSlides)
     );
     // Zero-width non-joiners (Persian) stay.
-    assert_eq!(title_of("<strong>می\u{200c}خواهم</strong>").0, "می\u{200c}خواهم");
+    assert_eq!(
+        title_of("<strong>می\u{200c}خواهم</strong>").0,
+        "می\u{200c}خواهم"
+    );
 }
 
 #[test]
@@ -520,7 +599,11 @@ fn week_descriptions_and_announcements_become_one_note() {
              </div></div>"#,
     );
     let page = parse_content(&doc).unwrap();
-    let note = page.items.iter().find(|c| c.title == "Weekly notes").unwrap();
+    let note = page
+        .items
+        .iter()
+        .find(|c| c.title == "Weekly notes")
+        .unwrap();
     assert_eq!(
         note.description.as_deref(),
         Some("Week: 2026-11-11\nDescription:\nLecture 5 and Tutorial 4")

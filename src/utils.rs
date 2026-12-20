@@ -18,7 +18,10 @@ pub fn is_valid_path(path_str: &str) -> bool {
         };
         // "\?\" long-path prefixes are left alone.
         let rest = rest.strip_prefix(r"\?\").unwrap_or(rest);
-        if rest.chars().any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*' | ':')) {
+        if rest
+            .chars()
+            .any(|c| matches!(c, '<' | '>' | '"' | '|' | '?' | '*' | ':'))
+        {
             return false;
         }
     }
